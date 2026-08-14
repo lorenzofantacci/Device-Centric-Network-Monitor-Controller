@@ -15,8 +15,8 @@ The aim is to build a single application where that activity can be monitored, i
 For the initial setup, the client VMs will connect to the internet through a Linux gateway VM. 
 The monitor will run on the gateway so that traffic from each client passes through the machine running it.
 
-         Internet
+          Internet
              |
        Linux Gateway VM
-           /     \
+          /     \
      Client A   Client B
