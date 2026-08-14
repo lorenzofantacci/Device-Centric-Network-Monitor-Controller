@@ -51,14 +51,26 @@ The client's route for traffic outside the local network.
 
 ## Current state
 
-Client A can reach the gateway:
+Client A can now reach both the gateway and external addresses:
 
     ping 10.0.10.1
-
-but cannot yet reach an external address:
-
     ping 1.1.1.1
 
-So the private network between the two VMs is working, but the gateway is not yet forwarding the client's traffic externally.
+IPv4 forwarding is enabled on the gateway and nftables is used to
+masquerade traffic from 10.0.10.0/24 as it leaves through enp2s0.
 
-The next step is to configure IP forwarding and NAT on the gateway.
+Both persist across reboots.
+
+Traffic now follows:
+
+    Client A (10.0.10.11)
+        |
+    Gateway (10.0.10.1)
+        |
+    forwarding + NAT
+        |
+    enp2s0
+        |
+    VMware NAT
+        |
+    Internet
