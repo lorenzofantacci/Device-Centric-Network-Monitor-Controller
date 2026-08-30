@@ -2,14 +2,16 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from unittest.mock import patch
 
 from scapy.layers.dns import DNS, DNSQR, DNSRR
 from scapy.layers.inet import GRE, IP, TCP, UDP
+from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 from scapy.utils import wrpcap
 
-from gateway_monitor.capture import PcapFileSource
+from gateway_monitor.capture import LivePacketSource, PcapFileSource
 from gateway_monitor.packet import normalize_packet
 
 
@@ -53,6 +55,17 @@ class PacketNormalizationTests(unittest.TestCase):
 
     def test_ignores_non_ipv4(self) -> None:
         self.assertIsNone(normalize_packet(Ether() / Raw(b"not ip")))
+
+    def test_does_not_select_ipv4_nested_inside_outer_ipv6(self) -> None:
+        for transport in (TCP(sport=1234, dport=443), UDP(sport=1234, dport=53)):
+            with self.subTest(transport=transport.name):
+                packet = (
+                    Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+                    / IPv6(src="2001:db8::1", dst="2001:db8::2")
+                    / IP(src="10.0.10.11", dst="198.51.100.1")
+                    / transport
+                )
+                self.assertIsNone(normalize_packet(Ether(bytes(packet))))
 
     def test_does_not_treat_ip_in_ip_transport_as_outer_transport(self) -> None:
         packet = (
@@ -108,6 +121,32 @@ class PcapReplayTests(unittest.TestCase):
         self.assertEqual(
             [packet[IP].src for packet in seen], ["10.0.10.11", "198.51.100.10"]
         )
+
+    def test_live_capture_admission_uses_outer_ipv4_boundary(self) -> None:
+        nested = (
+            Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+            / IPv6(src="2001:db8::1", dst="2001:db8::2")
+            / IP(src="10.0.10.11", dst="198.51.100.1")
+            / TCP(sport=1234, dport=443)
+        )
+        outer = (
+            Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+            / IP(src="10.0.10.11", dst="198.51.100.1")
+            / UDP(sport=1234, dport=53)
+        )
+        stop = Event()
+        seen = []
+
+        def fake_sniff(*, prn, lfilter, **_kwargs):  # type: ignore[no-untyped-def]
+            for candidate in (nested, outer):
+                if lfilter(candidate):
+                    prn(candidate)
+            stop.set()
+
+        with patch("gateway_monitor.capture.sniff", side_effect=fake_sniff):
+            result = LivePacketSource("lan0").run(seen.append, stop)
+        self.assertEqual(result.packets_seen, 1)
+        self.assertEqual(seen, [outer])
 
 
 if __name__ == "__main__":

@@ -252,12 +252,23 @@ class TrafficTracker:
         with self._lock:
             return self._last_packet_timestamp
 
-    def process(self, packet: NormalizedPacket) -> AttributedPacket | None:
-        attributed = attribute_packet(packet, self.config)
+    def process(
+        self, packet: NormalizedPacket, *, expire_before: bool = False
+    ) -> AttributedPacket | None:
         with self._lock:
-            self._last_packet_timestamp = max(
-                packet.timestamp, self._last_packet_timestamp or packet.timestamp
-            )
+            if (
+                self._last_packet_timestamp is not None
+                and packet.timestamp < self._last_packet_timestamp
+            ):
+                # A late packet cannot move replay time backward, resurrect an
+                # expired flow, enter an earlier rate bucket, or replace newer
+                # DNS context. Lifetime accounting deliberately excludes it.
+                self.packets_ignored += 1
+                return None
+            self._last_packet_timestamp = packet.timestamp
+            if expire_before:
+                self._expire_locked(packet.timestamp)
+            attributed = attribute_packet(packet, self.config)
             if attributed is None:
                 self.packets_ignored += 1
                 return None
@@ -278,28 +289,28 @@ class TrafficTracker:
 
     def expire(self, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
-        expired: list[tuple[FlowKey, str]] = []
         with self._lock:
-            for key, flow in self._active_flows.items():
-                idle = max(0.0, timestamp - flow.last_seen)
-                if (
-                    key.protocol == "UDP"
-                    and idle >= self.config.udp_idle_timeout_seconds
-                ):
+            return self._expire_locked(timestamp)
+
+    def _expire_locked(self, timestamp: float) -> int:
+        expired: list[tuple[FlowKey, str]] = []
+        for key, flow in self._active_flows.items():
+            idle = max(0.0, timestamp - flow.last_seen)
+            if key.protocol == "UDP" and idle >= self.config.udp_idle_timeout_seconds:
+                expired.append((key, "expired"))
+            elif key.protocol == "TCP":
+                timeout = (
+                    self.config.tcp_closing_timeout_seconds
+                    if flow.fin_from_device or flow.fin_from_remote
+                    else self.config.tcp_idle_timeout_seconds
+                )
+                if idle >= timeout:
                     expired.append((key, "expired"))
-                elif key.protocol == "TCP":
-                    timeout = (
-                        self.config.tcp_closing_timeout_seconds
-                        if flow.fin_from_device or flow.fin_from_remote
-                        else self.config.tcp_idle_timeout_seconds
-                    )
-                    if idle >= timeout:
-                        expired.append((key, "expired"))
-            for key, completion in expired:
-                self._finalize(key, completion)
-            for device in self._devices.values():
-                self._prune_rate_events(device, timestamp)
-                self._prune_dns(device, timestamp)
+        for key, completion in expired:
+            self._finalize(key, completion)
+        for device in self._devices.values():
+            self._prune_rate_events(device, timestamp)
+            self._prune_dns(device, timestamp)
         return len(expired)
 
     def network_snapshot(self, now: float | None = None) -> NetworkSnapshot:

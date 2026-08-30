@@ -73,6 +73,25 @@ class CliTests(unittest.TestCase):
         self.assertEqual(device["active_flows"][0]["upload_packets"], 1)
         self.assertEqual(device["active_flows"][0]["download_packets"], 1)
 
+    def test_replay_preserves_zero_as_the_event_timestamp(self) -> None:
+        packet = (
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.10")
+            / UDP(sport=50000, dport=443)
+        )
+        packet.time = 0
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "config.toml"
+            pcap = Path(directory) / "zero.pcap"
+            config.write_text(CONFIG, encoding="utf-8")
+            wrpcap(str(pcap), [packet])
+            output = StringIO()
+            with redirect_stdout(output):
+                result = main(["replay", "--config", str(config), "--pcap", str(pcap)])
+        self.assertEqual(result, 0)
+        document = json.loads(output.getvalue())
+        self.assertEqual(document["network"]["generated_at"], 0)
+
     def test_live_capture_failure_becomes_process_failure(self) -> None:
         service = MonitorService(
             FailingSource(), TrafficTracker(monitor_config()), run_expiry=False

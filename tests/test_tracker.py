@@ -540,6 +540,51 @@ class TrackerTests(unittest.TestCase):
         )
         self.assertIsNone(matching.dns_name)
 
+    def test_out_of_order_dns_cannot_replace_newer_received_context(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(
+            packet(
+                200,
+                "10.0.10.1",
+                "10.0.10.11",
+                protocol="UDP",
+                sport=53,
+                dport=53000,
+                dns=(DnsAnswer("new.example", "198.51.100.10"),),
+            ),
+            expire_before=True,
+        )
+        tracker.process(
+            packet(
+                150,
+                "10.0.10.1",
+                "10.0.10.11",
+                protocol="UDP",
+                sport=53,
+                dport=53000,
+                dns=(DnsAnswer("old.example", "198.51.100.10"),),
+            ),
+            expire_before=True,
+        )
+        tracker.process(
+            packet(
+                200,
+                "10.0.10.11",
+                "198.51.100.10",
+                protocol="UDP",
+                sport=50000,
+                dport=443,
+            ),
+            expire_before=True,
+        )
+        device = tracker.device_snapshot("10.0.10.11", now=200)
+        assert device is not None
+        destination = next(
+            item for item in device.destinations if item.address == "198.51.100.10"
+        )
+        self.assertEqual(destination.dns_name, "new.example")
+        self.assertEqual(tracker.packets_ignored, 1)
+
     def test_other_protocol_updates_device_but_not_flow(self) -> None:
         tracker = TrafficTracker(monitor_config())
         tracker.process(

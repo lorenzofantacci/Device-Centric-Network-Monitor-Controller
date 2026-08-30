@@ -8,9 +8,10 @@ from pathlib import Path
 from threading import Event
 from typing import Any, Protocol
 
-from scapy.layers.inet import IP
 from scapy.sendrecv import sniff
 from scapy.utils import PcapReader
+
+from .packet import is_supported_outer_ipv4
 
 PacketHandler = Callable[[Any], None]
 
@@ -71,7 +72,7 @@ class LivePacketSource:
 
         def receive(packet: Any) -> None:
             nonlocal packets_seen
-            if IP in packet:
+            if is_supported_outer_ipv4(packet):
                 handler(packet)
                 packets_seen += 1
 
@@ -81,6 +82,6 @@ class LivePacketSource:
                 store=False,
                 timeout=self.poll_seconds,
                 prn=receive,
-                lfilter=lambda packet: IP in packet,
+                lfilter=is_supported_outer_ipv4,
             )
         return CaptureResult(packets_seen=packets_seen, stopped=True)

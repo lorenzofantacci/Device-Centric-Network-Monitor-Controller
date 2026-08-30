@@ -41,10 +41,9 @@ def normalize_packet(packet: Any) -> NormalizedPacket | None:
     padding and capture format.
     """
 
-    if IP not in packet:
+    ip_layer = outer_ipv4_layer(packet)
+    if ip_layer is None:
         return None
-
-    ip_layer = packet[IP]
     protocol = "OTHER"
     src_port: int | None = None
     dst_port: int | None = None
@@ -84,6 +83,20 @@ def normalize_packet(packet: Any) -> NormalizedPacket | None:
         tcp_acknowledgment=tcp_acknowledgment,
         dns_answers=_dns_answers(transport),
     )
+
+
+def outer_ipv4_layer(packet: Any) -> IP | None:
+    """Return IPv4 only when it is the captured frame's outer network layer."""
+
+    if isinstance(packet, IP):
+        return packet
+    if isinstance(packet, Ether) and isinstance(packet.payload, IP):
+        return packet.payload
+    return None
+
+
+def is_supported_outer_ipv4(packet: Any) -> bool:
+    return outer_ipv4_layer(packet) is not None
 
 
 def _dns_answers(transport: Any) -> tuple[DnsAnswer, ...]:

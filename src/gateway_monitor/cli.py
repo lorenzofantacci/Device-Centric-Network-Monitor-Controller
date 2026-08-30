@@ -108,7 +108,7 @@ def _load_replay(
 
 def _replay(config: AppConfig, pcap: Path, *, pretty: bool) -> int:
     tracker, service = _load_replay(config, pcap)
-    snapshot_time = tracker.last_packet_timestamp or time.time()
+    snapshot_time = _tracker_now(tracker)
     output = {
         "validation_kind": "fixture/PCAP replay",
         "pcap": str(pcap),
@@ -133,7 +133,7 @@ def _serve_replay(config: AppConfig, pcap: Path) -> int:
         tracker,
         policies,
         status_provider=lambda: service.status().as_dict(),
-        now_provider=lambda: tracker.last_packet_timestamp or time.time(),
+        now_provider=lambda: _tracker_now(tracker),
     )
     try:
         return _serve(app, config)
@@ -177,6 +177,11 @@ def _run_live(config: AppConfig) -> int:
         if service is not None:
             service.stop()
         store.close()
+
+
+def _tracker_now(tracker: TrafficTracker) -> float:
+    timestamp = tracker.last_packet_timestamp
+    return time.time() if timestamp is None else timestamp
 
 
 def _live_capture_failure(service: MonitorService) -> str | None:

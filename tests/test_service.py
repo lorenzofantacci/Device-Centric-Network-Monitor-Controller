@@ -111,6 +111,41 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.active_flow_count, 0)
         self.assertEqual(snapshot.devices[0].upload_bytes_per_second, 0)
 
+    def test_out_of_order_packet_cannot_move_event_time_or_resurrect_state(
+        self,
+    ) -> None:
+        packets = [
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.10")
+            / UDP(sport=50000, dport=443),
+            Ether() / IP(src="192.0.2.1", dst="198.51.100.2") / UDP(sport=1, dport=2),
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.20")
+            / UDP(sport=50001, dport=443),
+        ]
+        packets[0].time = 100
+        packets[1].time = 200
+        packets[2].time = 150
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "out-of-order.pcap"
+            wrpcap(str(path), packets)
+            tracker = TrafficTracker(monitor_config())
+            service = MonitorService(
+                PcapFileSource(path),
+                tracker,
+                run_expiry=False,
+                event_time_expiry=True,
+            )
+            service.start()
+            self.assertTrue(service.wait(2))
+        self.assertEqual(tracker.last_packet_timestamp, 200)
+        self.assertEqual(tracker.packets_ignored, 2)
+        snapshot = tracker.network_snapshot(now=tracker.last_packet_timestamp)
+        self.assertEqual(snapshot.generated_at, 200)
+        self.assertEqual(snapshot.active_flow_count, 0)
+        self.assertEqual(snapshot.devices[0].upload_packets, 1)
+        self.assertEqual(snapshot.devices[0].recent_flows[0].remote_ip, "198.51.100.10")
+
 
 if __name__ == "__main__":
     unittest.main()

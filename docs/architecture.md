@@ -24,7 +24,9 @@ PCAP results do not depend on when the file is replayed.
 The normalizer emits only metadata from the selected outer IPv4 packet. TCP,
 UDP, and DNS are recognized only when they are direct payload layers; transport
 metadata nested inside IP-in-IP, GRE, or another encapsulation is not treated as
-the outer flow.
+the outer flow. IPv4 is admitted only when it is the actual outer network layer
+of the captured Ethernet frame (or the packet itself); an IPv4 layer nested
+inside outer IPv6 is not admitted merely because Scapy can find it recursively.
 
 It emits only:
 
@@ -118,6 +120,15 @@ IPv4 fragments are not reassembled. A fragment without transport ports updates
 device counters as `OTHER` but cannot join a TCP/UDP flow. Recently completed or
 expired flows are bounded by `recent_flow_limit`; active flows remain until
 completion or timeout. Restart clears all observations.
+
+Event time is monotonic in packet-delivery order. Every admitted IPv4 packet
+with a timestamp equal to or newer than the current event clock advances or
+retains that clock, including packets later ignored for attribution. A packet
+whose timestamp is older than the clock is counted as ignored and makes no
+device, flow, rate, destination, or DNS-state change. This conservative rule
+prevents a late packet from resurrecting an expired flow or replacing newer DNS
+context. Timestamp zero is a valid event time rather than a missing-value
+sentinel.
 
 Rate memory is bounded by one bucket per device per observed second within the
 configured window. This makes the reported rolling rate a one-second-granularity
