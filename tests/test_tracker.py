@@ -1,0 +1,294 @@
+from dataclasses import replace
+from ipaddress import IPv4Address, IPv4Network
+import unittest
+
+from gateway_monitor.config import MonitorConfig
+from gateway_monitor.packet import DnsAnswer, NormalizedPacket
+from gateway_monitor.tracker import TrafficTracker, attribute_packet
+
+
+def monitor_config(**overrides: object) -> MonitorConfig:
+    values = {
+        "lan_interface": "lan0",
+        "internal_network": IPv4Network("10.0.10.0/24"),
+        "gateway_ips": frozenset({IPv4Address("10.0.10.1")}),
+        "tcp_idle_timeout_seconds": 100.0,
+        "tcp_closing_timeout_seconds": 10.0,
+        "udp_idle_timeout_seconds": 30.0,
+        "rate_window_seconds": 5.0,
+        "dns_context_seconds": 60.0,
+        "recent_flow_limit": 10,
+    }
+    values.update(overrides)
+    return MonitorConfig(**values)  # type: ignore[arg-type]
+
+
+def packet(
+    timestamp: float,
+    src: str,
+    dst: str,
+    *,
+    protocol: str = "TCP",
+    sport: int | None = 50000,
+    dport: int | None = 443,
+    ip_bytes: int = 40,
+    flags: int = 0,
+    src_mac: str | None = "02:00:00:00:00:11",
+    dst_mac: str | None = "02:00:00:00:00:01",
+    dns: tuple[DnsAnswer, ...] = (),
+) -> NormalizedPacket:
+    return NormalizedPacket(
+        timestamp=timestamp,
+        src_ip=src,
+        dst_ip=dst,
+        protocol=protocol,
+        src_port=sport,
+        dst_port=dport,
+        ip_bytes=ip_bytes,
+        src_mac=src_mac,
+        dst_mac=dst_mac,
+        tcp_flags=flags,
+        dns_answers=dns,
+    )
+
+
+class AttributionTests(unittest.TestCase):
+    def test_orients_both_directions_around_device(self) -> None:
+        config = monitor_config()
+        outbound = attribute_packet(
+            packet(1, "10.0.10.11", "198.51.100.10"), config
+        )
+        inbound = attribute_packet(
+            packet(
+                2,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                src_mac="02:00:00:00:00:01",
+                dst_mac="02:00:00:00:00:11",
+            ),
+            config,
+        )
+        assert outbound is not None and inbound is not None
+        self.assertEqual(outbound.direction, "upload")
+        self.assertEqual(inbound.direction, "download")
+        self.assertEqual(outbound.device_port, inbound.device_port)
+        self.assertEqual(outbound.remote_port, inbound.remote_port)
+        self.assertEqual(inbound.device_mac, "02:00:00:00:00:11")
+
+    def test_ignores_ambiguous_client_to_client_and_external(self) -> None:
+        config = monitor_config()
+        self.assertIsNone(
+            attribute_packet(packet(1, "10.0.10.11", "10.0.10.12"), config)
+        )
+        self.assertIsNone(
+            attribute_packet(packet(1, "198.51.100.1", "198.51.100.2"), config)
+        )
+
+    def test_attributes_client_to_gateway(self) -> None:
+        result = attribute_packet(
+            packet(1, "10.0.10.11", "10.0.10.1"), monitor_config()
+        )
+        assert result is not None
+        self.assertEqual(result.device_ip, "10.0.10.11")
+
+
+class TrackerTests(unittest.TestCase):
+    def test_combines_bidirectional_udp_and_counts_directions(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(
+            packet(100, "10.0.10.11", "198.51.100.10", protocol="UDP", ip_bytes=60)
+        )
+        tracker.process(
+            packet(
+                101,
+                "198.51.100.10",
+                "10.0.10.11",
+                protocol="UDP",
+                sport=443,
+                dport=50000,
+                ip_bytes=100,
+            )
+        )
+        device = tracker.device_snapshot("10.0.10.11", now=102)
+        assert device is not None
+        self.assertEqual(device.upload_bytes, 60)
+        self.assertEqual(device.download_bytes, 100)
+        self.assertEqual(device.active_flow_count, 1)
+        flow = device.active_flows[0]
+        self.assertEqual((flow.upload_packets, flow.download_packets), (1, 1))
+        self.assertEqual(flow.status, "active")
+
+    def test_same_endpoint_from_two_devices_remains_separate(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10"))
+        tracker.process(
+            replace(
+                packet(2, "10.0.10.12", "198.51.100.10"),
+                src_mac="02:00:00:00:00:12",
+            )
+        )
+        network = tracker.network_snapshot(now=2)
+        self.assertEqual(len(network.devices), 2)
+        self.assertEqual(network.active_flow_count, 2)
+
+    def test_tcp_handshake_and_fin_closure(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10", flags=0x02))
+        tracker.process(
+            packet(
+                2,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x12,
+            )
+        )
+        device = tracker.device_snapshot("10.0.10.11", now=2)
+        assert device is not None
+        self.assertEqual(device.active_flows[0].status, "established")
+        tracker.process(packet(3, "10.0.10.11", "198.51.100.10", flags=0x11))
+        tracker.process(
+            packet(
+                4,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x11,
+            )
+        )
+        device = tracker.device_snapshot("10.0.10.11", now=4)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 0)
+        self.assertEqual(device.recent_flows[0].status, "closed")
+
+    def test_tcp_reset_closes_immediately(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10"))
+        tracker.process(
+            packet(
+                2,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x04,
+            )
+        )
+        device = tracker.device_snapshot("10.0.10.11", now=2)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 0)
+        self.assertEqual(device.recent_flows[0].status, "reset")
+
+    def test_new_syn_replaces_prior_completed_generation_but_retry_does_not(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10", flags=0x02))
+        tracker.process(packet(2, "10.0.10.11", "198.51.100.10", flags=0x02))
+        device = tracker.device_snapshot("10.0.10.11", now=2)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.active_flows[0].upload_packets, 2)
+
+        tracker.process(
+            packet(
+                3,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x12,
+            )
+        )
+        tracker.process(packet(10, "10.0.10.11", "198.51.100.10", flags=0x02))
+        device = tracker.device_snapshot("10.0.10.11", now=10)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.active_flows[0].first_seen, 10)
+        self.assertEqual(device.recent_flows[0].status, "replaced")
+
+    def test_protocol_specific_expiry(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(0, "10.0.10.11", "198.51.100.10"))
+        tracker.process(
+            packet(
+                0,
+                "10.0.10.11",
+                "198.51.100.20",
+                protocol="UDP",
+                dport=53,
+            )
+        )
+        self.assertEqual(tracker.expire(now=31), 1)
+        device = tracker.device_snapshot("10.0.10.11", now=31)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.recent_flows[0].protocol, "UDP")
+        self.assertEqual(tracker.expire(now=101), 1)
+
+    def test_closing_tcp_uses_short_timeout(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(0, "10.0.10.11", "198.51.100.10", flags=0x01))
+        self.assertEqual(tracker.expire(now=9), 0)
+        self.assertEqual(tracker.expire(now=10), 1)
+
+    def test_rates_use_sliding_window(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(100, "10.0.10.11", "198.51.100.10", ip_bytes=100))
+        tracker.process(packet(104, "10.0.10.11", "198.51.100.10", ip_bytes=50))
+        device = tracker.device_snapshot("10.0.10.11", now=104)
+        assert device is not None
+        self.assertEqual(device.upload_bytes_per_second, 30)
+        device = tracker.device_snapshot("10.0.10.11", now=105)
+        assert device is not None
+        self.assertEqual(device.upload_bytes_per_second, 10)
+
+    def test_dns_context_is_labeled_and_expires(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(
+            packet(
+                100,
+                "10.0.10.1",
+                "10.0.10.11",
+                protocol="UDP",
+                sport=53,
+                dport=53000,
+                dns=(DnsAnswer("example.test", "198.51.100.10"),),
+            )
+        )
+        tracker.process(packet(101, "10.0.10.11", "198.51.100.10"))
+        device = tracker.device_snapshot("10.0.10.11", now=101)
+        assert device is not None
+        matching = next(
+            flow for flow in device.active_flows if flow.remote_ip == "198.51.100.10"
+        )
+        self.assertEqual(matching.dns_name, "example.test")
+        device = tracker.device_snapshot("10.0.10.11", now=161)
+        assert device is not None
+        matching = next(
+            flow for flow in device.active_flows if flow.remote_ip == "198.51.100.10"
+        )
+        self.assertIsNone(matching.dns_name)
+
+    def test_other_protocol_updates_device_but_not_flow(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(
+            packet(
+                1,
+                "10.0.10.11",
+                "198.51.100.10",
+                protocol="OTHER",
+                sport=None,
+                dport=None,
+            )
+        )
+        device = tracker.device_snapshot("10.0.10.11", now=1)
+        assert device is not None
+        self.assertEqual(device.protocol_packets, {"OTHER": 1})
+        self.assertEqual(device.active_flow_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

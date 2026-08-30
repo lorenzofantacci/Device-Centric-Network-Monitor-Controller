@@ -54,3 +54,24 @@ privileged Linux gateway.
 - **Local static:** Python bytecode compilation passed for `src` and `tests`.
 - **Not yet validated:** live capture was not run; it requires the Linux gateway
   and packet-capture privileges.
+
+## 2026-08-30 — Device and flow engine
+
+### Implemented
+
+- Added explicit LAN attribution that orients upload/download around exactly one
+  configured non-gateway client and ignores ambiguous client-to-client frames.
+- Added IP/MAC device state, directional packet/IP-byte totals, rolling rates,
+  protocol counts, top-destination accounting, and time-bounded DNS context.
+- Added device-oriented bidirectional TCP/UDP flow keys that keep different
+  clients separate even when endpoints and ports match.
+- Added TCP SYN/SYN-ACK observations, FIN/RST completion, new-generation
+  handling, TCP/UDP inactivity expiry, and bounded recent-flow history.
+
+### Validation
+
+- **Unit:** 22 tests pass, including bidirectionality, two-device isolation,
+  rates, DNS expiry, TCP FIN/RST, SYN retransmission/generation, and
+  protocol-specific inactivity expiry.
+- **Not yet validated:** counts and lifecycle semantics have not yet been
+  compared with a gateway-side tcpdump/Wireshark capture.
