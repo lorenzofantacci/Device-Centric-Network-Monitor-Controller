@@ -109,7 +109,7 @@ class MonitorService:
                     self._normalization_errors += 1
                 return
             if normalized is not None:
-                self.tracker.process(normalized, expire_before=self.event_time_expiry)
+                self.tracker.process(normalized, event_time_mode=self.event_time_expiry)
                 with self._lock:
                     self._packets_normalized += 1
 

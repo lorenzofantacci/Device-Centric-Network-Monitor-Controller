@@ -146,6 +146,39 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.devices[0].upload_packets, 1)
         self.assertEqual(snapshot.devices[0].recent_flows[0].remote_ip, "198.51.100.10")
 
+    def test_live_mode_processes_backward_timestamp_without_losing_traffic(
+        self,
+    ) -> None:
+        packets = [
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.10")
+            / UDP(sport=50000, dport=443),
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.10")
+            / UDP(sport=50000, dport=443),
+        ]
+        packets[0].time = 200
+        packets[1].time = 150
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "live-backward-time.pcap"
+            wrpcap(str(path), packets)
+            tracker = TrafficTracker(monitor_config())
+            service = MonitorService(
+                PcapFileSource(path),
+                tracker,
+                run_expiry=False,
+                event_time_expiry=False,
+            )
+            service.start()
+            self.assertTrue(service.wait(2))
+        self.assertEqual(service.status().packets_normalized, 2)
+        self.assertEqual(tracker.packets_ignored, 0)
+        self.assertEqual(tracker.last_packet_timestamp, 200)
+        snapshot = tracker.network_snapshot(now=200)
+        self.assertEqual(snapshot.devices[0].upload_packets, 2)
+        self.assertEqual(snapshot.devices[0].active_flows[0].upload_packets, 2)
+        self.assertEqual(snapshot.devices[0].active_flows[0].last_seen, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

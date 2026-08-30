@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter, deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from ipaddress import IPv4Address, ip_address
 from threading import RLock
 from typing import Any, Literal
@@ -253,20 +253,27 @@ class TrafficTracker:
             return self._last_packet_timestamp
 
     def process(
-        self, packet: NormalizedPacket, *, expire_before: bool = False
+        self, packet: NormalizedPacket, *, event_time_mode: bool = False
     ) -> AttributedPacket | None:
         with self._lock:
-            if (
+            timestamp_moved_backward = (
                 self._last_packet_timestamp is not None
                 and packet.timestamp < self._last_packet_timestamp
-            ):
-                # A late packet cannot move replay time backward, resurrect an
-                # expired flow, enter an earlier rate bucket, or replace newer
-                # DNS context. Lifetime accounting deliberately excludes it.
+            )
+            if timestamp_moved_backward and event_time_mode:
+                # Deterministic replay cannot let a late event move logical
+                # time backward or resurrect state that already expired.
                 self.packets_ignored += 1
                 return None
-            self._last_packet_timestamp = packet.timestamp
-            if expire_before:
+            if timestamp_moved_backward:
+                # Live capture must not lose traffic when a host or capture
+                # timestamp regresses. Process it at the current logical time
+                # so rates, flow ages, and expiry remain monotonic.
+                assert self._last_packet_timestamp is not None
+                packet = replace(packet, timestamp=self._last_packet_timestamp)
+            else:
+                self._last_packet_timestamp = packet.timestamp
+            if event_time_mode:
                 self._expire_locked(packet.timestamp)
             attributed = attribute_packet(packet, self.config)
             if attributed is None:
@@ -281,9 +288,12 @@ class TrafficTracker:
                     last_seen=packet.timestamp,
                     mac=attributed.device_mac,
                 )
-                self._devices[device.ip] = device
+            self._devices[device.ip] = device
             self._update_device(device, attributed)
-            self._update_dns(device, attributed)
+            # A live packet with a regressed source timestamp is still counted,
+            # but its optional DNS answer must not replace newer context.
+            if not timestamp_moved_backward:
+                self._update_dns(device, attributed)
             self._update_flow(attributed)
         return attributed
 
