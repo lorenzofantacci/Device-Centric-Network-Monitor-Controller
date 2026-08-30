@@ -1,0 +1,185 @@
+"""Command-line entry points for live service, replay, and safe local inspection."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from pathlib import Path
+import signal
+import sys
+import time
+from typing import Sequence
+
+from werkzeug.serving import make_server
+
+from .capture import LivePacketSource, PcapFileSource
+from .config import AppConfig, ConfigurationError, load_config
+from .policy import NftablesController, PolicyError, PolicyManager, PolicyStore
+from .service import MonitorService
+from .tracker import TrafficTracker
+from .web import create_app
+
+
+LOG = logging.getLogger("dcnmc")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="dcnmc", description="Device-centric Linux gateway monitor/controller"
+    )
+    parser.add_argument(
+        "--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default="INFO"
+    )
+    subcommands = parser.add_subparsers(dest="command", required=True)
+
+    check = subcommands.add_parser("check-config", help="validate TOML without side effects")
+    check.add_argument("--config", required=True, type=Path)
+
+    replay = subcommands.add_parser(
+        "replay", help="process a PCAP deterministically and print a JSON snapshot"
+    )
+    replay.add_argument("--config", required=True, type=Path)
+    replay.add_argument("--pcap", required=True, type=Path)
+    replay.add_argument("--pretty", action="store_true")
+
+    serve_replay = subcommands.add_parser(
+        "serve-replay", help="load a PCAP and inspect it in a monitoring-only local UI"
+    )
+    serve_replay.add_argument("--config", required=True, type=Path)
+    serve_replay.add_argument("--pcap", required=True, type=Path)
+
+    run = subcommands.add_parser(
+        "run", help="capture the configured LAN and run the loopback web service"
+    )
+    run.add_argument("--config", required=True, type=Path)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=getattr(logging, arguments.log_level),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    try:
+        config = load_config(arguments.config)
+        if arguments.command == "check-config":
+            print(
+                f"valid: LAN {config.monitor.lan_interface}, "
+                f"network {config.monitor.internal_network}, web {config.web.host}:{config.web.port}"
+            )
+            return 0
+        if arguments.command == "replay":
+            return _replay(config, arguments.pcap, pretty=arguments.pretty)
+        if arguments.command == "serve-replay":
+            return _serve_replay(config, arguments.pcap)
+        if arguments.command == "run":
+            return _run_live(config)
+    except (ConfigurationError, PolicyError, OSError, RuntimeError, ValueError) as exc:
+        LOG.error("%s", exc)
+        return 1
+    raise AssertionError(f"unhandled command {arguments.command}")
+
+
+def _load_replay(config: AppConfig, pcap: Path) -> tuple[TrafficTracker, MonitorService]:
+    tracker = TrafficTracker(config.monitor)
+    service = MonitorService(
+        PcapFileSource(pcap), tracker, run_expiry=False
+    )
+    service.start()
+    if not service.wait(timeout=60):
+        service.stop()
+        raise RuntimeError("PCAP replay did not complete within 60 seconds")
+    status = service.status()
+    if status.fatal_error:
+        raise OSError(status.fatal_error)
+    return tracker, service
+
+
+def _replay(config: AppConfig, pcap: Path, *, pretty: bool) -> int:
+    tracker, service = _load_replay(config, pcap)
+    snapshot_time = tracker.last_packet_timestamp or time.time()
+    output = {
+        "validation_kind": "fixture/PCAP replay",
+        "pcap": str(pcap),
+        "capture": service.status().as_dict(),
+        "packets_ignored": tracker.packets_ignored,
+        "network": tracker.network_snapshot(now=snapshot_time).as_dict(),
+    }
+    print(json.dumps(output, indent=2 if pretty else None, sort_keys=True))
+    return 0
+
+
+def _serve_replay(config: AppConfig, pcap: Path) -> int:
+    tracker, service = _load_replay(config, pcap)
+    store = PolicyStore(":memory:")
+    policies = PolicyManager(
+        store=store,
+        internal_network=config.monitor.internal_network,
+        gateway_ips=config.monitor.gateway_ips,
+        controller=None,
+    )
+    app = create_app(
+        tracker, policies, status_provider=lambda: service.status().as_dict()
+    )
+    try:
+        return _serve(app, config)
+    finally:
+        store.close()
+
+
+def _run_live(config: AppConfig) -> int:
+    store = PolicyStore(config.storage.database_path)
+    controller = (
+        NftablesController(
+            binary=config.nftables.binary,
+            lan_interface=config.monitor.lan_interface,
+        )
+        if config.nftables.enabled
+        else None
+    )
+    policies = PolicyManager(
+        store=store,
+        internal_network=config.monitor.internal_network,
+        gateway_ips=config.monitor.gateway_ips,
+        controller=controller,
+    )
+    service: MonitorService | None = None
+    try:
+        policies.reconcile()
+        tracker = TrafficTracker(config.monitor)
+        service = MonitorService(
+            LivePacketSource(config.monitor.lan_interface), tracker
+        )
+        service.start()
+        app = create_app(
+            tracker, policies, status_provider=lambda: service.status().as_dict()
+        )
+        return _serve(app, config)
+    finally:
+        if service is not None:
+            service.stop()
+        store.close()
+
+
+def _serve(app, config: AppConfig) -> int:  # type: ignore[no-untyped-def]
+    server = make_server(config.web.host, config.web.port, app, threaded=True)
+    LOG.info("web interface listening on http://%s:%d", config.web.host, config.web.port)
+
+    def terminate(_signum, _frame):  # type: ignore[no-untyped-def]
+        raise KeyboardInterrupt
+
+    previous_term = signal.signal(signal.SIGTERM, terminate)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        LOG.info("shutdown requested")
+    finally:
+        signal.signal(signal.SIGTERM, previous_term)
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

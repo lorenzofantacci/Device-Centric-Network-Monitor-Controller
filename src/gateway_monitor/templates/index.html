@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Network · Gateway monitor{% endblock %}
+{% block content %}
+  <div class="title-row">
+    <div>
+      <h1>Observed devices</h1>
+      <p>Traffic attributed on the configured LAN interface before NAT.</p>
+    </div>
+    <a class="button secondary" href="{{ url_for('index') }}">Refresh</a>
+  </div>
+
+  {% if service.get('fatal_error') %}
+    <div class="notice error">Capture failure: {{ service.get('fatal_error') }}</div>
+  {% endif %}
+  {% if not policy.enforcement_available %}
+    <div class="notice warning">Monitoring only: nftables enforcement is disabled.</div>
+  {% endif %}
+
+  <section class="metrics">
+    <div><span>Upload</span><strong>{{ network.total_upload_bytes_per_second|rate }}</strong></div>
+    <div><span>Download</span><strong>{{ network.total_download_bytes_per_second|rate }}</strong></div>
+    <div><span>Active flows</span><strong>{{ network.active_flow_count }}</strong></div>
+    <div><span>Devices</span><strong>{{ network.devices|length }}</strong></div>
+  </section>
+
+  {% if network.devices %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Device</th><th>Current ↑</th><th>Current ↓</th><th>Total ↑ / ↓</th><th>Flows</th><th>Policy</th></tr></thead>
+        <tbody>
+          {% for device in network.devices %}
+            <tr>
+              <td><a href="{{ url_for('device_detail', device_ip=device.ip) }}"><strong>{{ device.ip }}</strong></a><small>{{ device.mac or 'MAC unavailable' }}</small></td>
+              <td>{{ device.upload_bytes_per_second|rate }}</td>
+              <td>{{ device.download_bytes_per_second|rate }}</td>
+              <td>{{ device.upload_bytes|bytes }} / {{ device.download_bytes|bytes }}</td>
+              <td>{{ device.active_flow_count }}</td>
+              <td>{% if device.ip in policy.blocked_devices %}<span class="tag danger">blocked</span>{% else %}<span class="tag">allowed</span>{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty">No attributable client traffic has been observed yet.</div>
+  {% endif %}
+{% endblock %}
+

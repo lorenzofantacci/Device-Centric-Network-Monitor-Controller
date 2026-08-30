@@ -75,3 +75,30 @@ privileged Linux gateway.
   protocol-specific inactivity expiry.
 - **Not yet validated:** counts and lifecycle semantics have not yet been
   compared with a gateway-side tcpdump/Wireshark capture.
+
+## 2026-08-31 — Interface, policy persistence, and controller boundary
+
+### Implemented
+
+- Added a background service that routes live or replayed packets through the
+  shared normalizer/tracker and reports capture failure without claiming
+  success.
+- Added a server-rendered network, device, and flow interface with loopback-only
+  configuration, health output, explicit observation labels, and CSRF-protected
+  policy actions.
+- Added SQLite desired-state persistence for whole-device and exact
+  device/destination IPv4 restrictions.
+- Added an nftables controller that inspects tables as JSON, validates persisted
+  values, checks a generated transaction, and atomically replaces only its own
+  `inet dcnmc` table through fixed subprocess arguments with `shell=False`.
+- Added `check-config`, deterministic JSON `replay`, monitoring-only
+  `serve-replay`, and live `run` CLI commands.
+
+### Validation
+
+- **Unit/local integration:** 40 tests pass across the CLI, configuration,
+  capture/replay, tracker, service, SQLite persistence, ruleset rendering,
+  failure behavior, CSRF, UI routes, and health status.
+- **Static:** Python bytecode compilation and `git diff --check` pass.
+- **Safety:** no `nft` command or host-network mutation was executed. Generated
+  nftables syntax still requires Linux `nft --check` and privileged acceptance.
