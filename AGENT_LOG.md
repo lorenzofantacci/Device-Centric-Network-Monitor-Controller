@@ -313,3 +313,47 @@ for every item are in `docs/validation.md`.
   the current generation until completion or timeout.
 - Same-subnet destination controls are intentionally unavailable because that
   traffic normally bypasses the gateway's forward hook.
+
+## 2026-08-31 — Live-time and VLAN review remediation
+
+### Findings remediated
+
+- **IMPORTANT — live backward timestamps:** tracker processing now receives an
+  explicit event-time-mode choice from the service. Deterministic replay still
+  rejects a packet older than its logical clock. Live mode instead processes
+  such a packet at the current logical timestamp, preserving packet/byte and
+  flow accounting without moving rates, ages, destinations, or expiry
+  backward. DNS answers from a regressed live timestamp are deliberately not
+  learned, so older optional context cannot replace newer context.
+- **IMPORTANT — VLAN-tagged outer IPv4:** the outer-layer selector now traverses
+  only directly nested Ethernet `Dot1Q` and `Dot1AD` headers before requiring
+  IPv4. Single-tag TCP/UDP and stacked VLAN IPv4 are supported by both
+  normalization and the shared live-admission predicate. The selector still
+  refuses to traverse IPv6, GRE, IP-in-IP, or any other network-layer protocol.
+
+### Regression and final local evidence
+
+- **Unit/fixture/local integration:** all 92 tests pass. New permanent tests are
+  `test_live_mode_processes_backward_timestamp_without_losing_traffic`,
+  `test_live_backward_dns_packet_is_counted_without_replacing_context`, and
+  `test_normalizes_ipv4_through_ethernet_vlan_headers`; the last covers one-tag
+  TCP, one-tag UDP, and stacked `Dot1AD`/`Dot1Q` UDP. The live-admission test was
+  expanded to admit a VLAN packet while rejecting outer IPv6.
+- **Adversarial rerun:** 34 named cases spanning all three reviews pass,
+  including replay `100 -> 200 -> 150`, replay DNS/expiry, timestamp zero,
+  VLAN, outer IPv6, GRE, IP-in-IP, TCP generation, nft ownership races, policy
+  state failures, and strict validation.
+- **Static:** Ruff check and format verification, Python bytecode compilation,
+  dependency consistency, and `git diff --check` pass.
+- **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface, or
+  firewall command was run. No Linux/VM acceptance was attempted.
+
+### Remaining semantic limits
+
+- A regressed live packet is observable traffic but its true ordering relative
+  to already processed flow flags cannot be recovered. v1 counts it in the
+  current logical instant; this is conservative for timeouts and accounting but
+  is not TCP reordering reconstruction.
+- VLAN behavior is locally covered with serialized Scapy frames and the shared
+  live-admission predicate. Physical/NIC offload and Linux capture presentation
+  remain part of the intentionally deferred gateway acceptance.

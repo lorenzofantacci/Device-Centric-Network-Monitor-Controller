@@ -288,7 +288,7 @@ class TrafficTracker:
                     last_seen=packet.timestamp,
                     mac=attributed.device_mac,
                 )
-            self._devices[device.ip] = device
+                self._devices[device.ip] = device
             self._update_device(device, attributed)
             # A live packet with a regressed source timestamp is still counted,
             # but its optional DNS answer must not replace newer context.

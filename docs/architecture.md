@@ -24,9 +24,11 @@ PCAP results do not depend on when the file is replayed.
 The normalizer emits only metadata from the selected outer IPv4 packet. TCP,
 UDP, and DNS are recognized only when they are direct payload layers; transport
 metadata nested inside IP-in-IP, GRE, or another encapsulation is not treated as
-the outer flow. IPv4 is admitted only when it is the actual outer network layer
-of the captured Ethernet frame (or the packet itself); an IPv4 layer nested
-inside outer IPv6 is not admitted merely because Scapy can find it recursively.
+the outer flow. Admission traverses an Ethernet header and any directly nested
+802.1Q/802.1ad VLAN headers, including stacked tags, before requiring IPv4 as
+the actual outer network layer. It never traverses IPv6, GRE, IP-in-IP, or
+another network-layer protocol merely because Scapy can find inner IPv4
+recursively. A packet whose root layer is IPv4 is also supported.
 
 It emits only:
 
@@ -124,14 +126,20 @@ device counters as `OTHER` but cannot join a TCP/UDP flow. Recently completed or
 expired flows are bounded by `recent_flow_limit`; active flows remain until
 completion or timeout. Restart clears all observations.
 
-Event time is monotonic in packet-delivery order. Every admitted IPv4 packet
-with a timestamp equal to or newer than the current event clock advances or
-retains that clock, including packets later ignored for attribution. A packet
-whose timestamp is older than the clock is counted as ignored and makes no
-device, flow, rate, destination, or DNS-state change. This conservative rule
-prevents a late packet from resurrecting an expired flow or replacing newer DNS
-context. Timestamp zero is a valid event time rather than a missing-value
-sentinel.
+Replay event time is monotonic in packet-delivery order. Every admitted IPv4
+packet with a timestamp equal to or newer than the replay clock advances or
+retains that clock, including packets later ignored for attribution. A replay
+packet older than the clock is counted as ignored and makes no device, flow,
+rate, destination, or DNS-state change. This prevents a late replay packet from
+resurrecting an expired flow or replacing newer DNS context.
+
+Live capture does not discard a valid packet solely because its observed
+timestamp regressed. It processes the packet at the current logical timestamp,
+so lifetime counters and flow packets include the traffic while rate buckets,
+flow ages, destination times, and expiry remain nondecreasing. Opportunistic
+DNS answers from that regressed packet are not learned, because they cannot
+safely replace context observed at a newer source timestamp. Timestamp zero is
+a valid event time rather than a missing-value sentinel in either mode.
 
 Rate memory is bounded by one bucket per device per observed second within the
 configured window. This makes the reported rolling rate a one-second-granularity
