@@ -7,7 +7,7 @@ from typing import Any
 
 from scapy.layers.dns import DNS, DNSRR
 from scapy.layers.inet import IP, TCP, UDP
-from scapy.layers.l2 import Ether
+from scapy.layers.l2 import Dot1AD, Dot1Q, Ether
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,8 +90,12 @@ def outer_ipv4_layer(packet: Any) -> IP | None:
 
     if isinstance(packet, IP):
         return packet
-    if isinstance(packet, Ether) and isinstance(packet.payload, IP):
-        return packet.payload
+    if isinstance(packet, Ether):
+        network_layer = packet.payload
+        while isinstance(network_layer, (Dot1Q, Dot1AD)):
+            network_layer = network_layer.payload
+        if isinstance(network_layer, IP):
+            return network_layer
     return None
 
 

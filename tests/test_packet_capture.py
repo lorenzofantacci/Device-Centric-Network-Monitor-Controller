@@ -7,7 +7,7 @@ from unittest.mock import patch
 from scapy.layers.dns import DNS, DNSQR, DNSRR
 from scapy.layers.inet import GRE, IP, TCP, UDP
 from scapy.layers.inet6 import IPv6
-from scapy.layers.l2 import Ether
+from scapy.layers.l2 import Dot1AD, Dot1Q, Ether
 from scapy.packet import Raw
 from scapy.utils import wrpcap
 
@@ -66,6 +66,30 @@ class PacketNormalizationTests(unittest.TestCase):
                     / transport
                 )
                 self.assertIsNone(normalize_packet(Ether(bytes(packet))))
+
+    def test_normalizes_ipv4_through_ethernet_vlan_headers(self) -> None:
+        cases = (
+            (Dot1Q(vlan=10), TCP(sport=1234, dport=443), "TCP"),
+            (Dot1Q(vlan=20), UDP(sport=1234, dport=53), "UDP"),
+            (
+                Dot1AD(vlan=100) / Dot1Q(vlan=200),
+                UDP(sport=4321, dport=5353),
+                "UDP",
+            ),
+        )
+        for vlan_headers, transport, protocol in cases:
+            with self.subTest(protocol=protocol, transport=transport.name):
+                packet = (
+                    Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+                    / vlan_headers
+                    / IP(src="10.0.10.11", dst="198.51.100.1")
+                    / transport
+                )
+                normalized = normalize_packet(Ether(bytes(packet)))
+                assert normalized is not None
+                self.assertEqual(normalized.protocol, protocol)
+                self.assertEqual(normalized.src_port, int(transport.sport))
+                self.assertEqual(normalized.dst_port, int(transport.dport))
 
     def test_does_not_treat_ip_in_ip_transport_as_outer_transport(self) -> None:
         packet = (
@@ -134,19 +158,25 @@ class PcapReplayTests(unittest.TestCase):
             / IP(src="10.0.10.11", dst="198.51.100.1")
             / UDP(sport=1234, dport=53)
         )
+        vlan = (
+            Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+            / Dot1Q(vlan=10)
+            / IP(src="10.0.10.11", dst="198.51.100.1")
+            / TCP(sport=4321, dport=443)
+        )
         stop = Event()
         seen = []
 
         def fake_sniff(*, prn, lfilter, **_kwargs):  # type: ignore[no-untyped-def]
-            for candidate in (nested, outer):
+            for candidate in (nested, outer, vlan):
                 if lfilter(candidate):
                     prn(candidate)
             stop.set()
 
         with patch("gateway_monitor.capture.sniff", side_effect=fake_sniff):
             result = LivePacketSource("lan0").run(seen.append, stop)
-        self.assertEqual(result.packets_seen, 1)
-        self.assertEqual(seen, [outer])
+        self.assertEqual(result.packets_seen, 2)
+        self.assertEqual(seen, [outer, vlan])
 
 
 if __name__ == "__main__":
