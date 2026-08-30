@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "device-centric-network-monitor"
+version = "1.0.0.dev0"
+description = "Minimal device-centric monitor/controller for an IPv4 Linux gateway"
+requires-python = ">=3.11"
+dependencies = [
+  "Flask>=3.0,<4",
+  "scapy>=2.6,<3",
+]
+
+[project.scripts]
+dcnmc = "gateway_monitor.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
