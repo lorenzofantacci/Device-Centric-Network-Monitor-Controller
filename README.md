@@ -99,6 +99,10 @@ dcnmc run --config PATH
 when `nftables.enabled = true`. The web service rejects non-loopback bind
 addresses; use an SSH tunnel for remote viewing:
 
+Configuration is strict: unknown sections or keys are rejected, private client
+subnets must be RFC 1918, and `check-config` prints the effective nftables
+enforcement state.
+
 ```bash
 ssh -L 8080:127.0.0.1:8080 gateway-user@gateway-address
 ```

@@ -69,7 +69,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(
                 f"valid: LAN {config.monitor.lan_interface}, "
                 f"network {config.monitor.internal_network}, "
-                f"web {config.web.host}:{config.web.port}"
+                f"web {config.web.host}:{config.web.port}, "
+                f"nftables enforcement "
+                f"{'enabled' if config.nftables.enabled else 'disabled'}"
             )
             return 0
         if arguments.command == "replay":

@@ -44,6 +44,10 @@ A client is a usable host IPv4 address inside `monitor.internal_network` that is
 not listed in `monitor.gateway_ips`; the subnet's network and broadcast
 addresses are excluded.
 
+Configuration accepts only RFC 1918 subnets and requires at least one usable
+non-gateway client address. Unknown configuration sections and keys are errors;
+`check-config` reports whether nftables enforcement is effectively enabled.
+
 - Client source, non-client destination: upload.
 - Non-client source, client destination: download.
 - Two client endpoints: ignored as ambiguous. Same-subnet traffic normally

@@ -16,6 +16,29 @@ class ConfigurationError(ValueError):
 
 
 _INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
+_TOP_LEVEL_KEYS = frozenset({"monitor", "web", "storage", "nftables"})
+_MONITOR_KEYS = frozenset(
+    {
+        "lan_interface",
+        "internal_network",
+        "gateway_ips",
+        "tcp_idle_timeout_seconds",
+        "tcp_closing_timeout_seconds",
+        "udp_idle_timeout_seconds",
+        "rate_window_seconds",
+        "dns_context_seconds",
+        "recent_flow_limit",
+        "destination_limit",
+    }
+)
+_WEB_KEYS = frozenset({"host", "port"})
+_STORAGE_KEYS = frozenset({"database_path"})
+_NFTABLES_KEYS = frozenset({"enabled", "binary"})
+_RFC1918_NETWORKS = (
+    IPv4Network("10.0.0.0/8"),
+    IPv4Network("172.16.0.0/12"),
+    IPv4Network("192.168.0.0/16"),
+)
 
 
 def _positive_number(value: Any, name: str) -> float:
@@ -73,7 +96,9 @@ class AppConfig:
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> AppConfig:
+        _reject_unknown_keys(raw, _TOP_LEVEL_KEYS, "top level")
         monitor_raw = _section(raw, "monitor")
+        _reject_unknown_keys(monitor_raw, _MONITOR_KEYS, "[monitor]")
         interface = monitor_raw.get("lan_interface")
         if not isinstance(interface, str) or not _INTERFACE_RE.fullmatch(interface):
             raise ConfigurationError(
@@ -91,6 +116,10 @@ class AppConfig:
             ) from exc
         if not isinstance(network, IPv4Network):
             raise ConfigurationError("only IPv4 internal networks are supported")
+        if not any(network.subnet_of(private) for private in _RFC1918_NETWORKS):
+            raise ConfigurationError(
+                "monitor.internal_network must be an RFC 1918 private IPv4 network"
+            )
         if network.prefixlen > 30:
             raise ConfigurationError(
                 "monitor.internal_network must contain usable client addresses"
@@ -121,18 +150,32 @@ class AppConfig:
                 )
             gateway_ips.add(parsed)
 
+        usable_client_count = network.num_addresses - 2 - len(gateway_ips)
+        if usable_client_count <= 0:
+            raise ConfigurationError(
+                "monitor.internal_network has no usable non-gateway client addresses"
+            )
+
+        tcp_idle_timeout = _positive_number(
+            monitor_raw.get("tcp_idle_timeout_seconds", 300),
+            "monitor.tcp_idle_timeout_seconds",
+        )
+        tcp_closing_timeout = _positive_number(
+            monitor_raw.get("tcp_closing_timeout_seconds", 30),
+            "monitor.tcp_closing_timeout_seconds",
+        )
+        if tcp_closing_timeout >= tcp_idle_timeout:
+            raise ConfigurationError(
+                "monitor.tcp_closing_timeout_seconds must be shorter than "
+                "monitor.tcp_idle_timeout_seconds"
+            )
+
         monitor = MonitorConfig(
             lan_interface=interface,
             internal_network=network,
             gateway_ips=frozenset(gateway_ips),
-            tcp_idle_timeout_seconds=_positive_number(
-                monitor_raw.get("tcp_idle_timeout_seconds", 300),
-                "monitor.tcp_idle_timeout_seconds",
-            ),
-            tcp_closing_timeout_seconds=_positive_number(
-                monitor_raw.get("tcp_closing_timeout_seconds", 30),
-                "monitor.tcp_closing_timeout_seconds",
-            ),
+            tcp_idle_timeout_seconds=tcp_idle_timeout,
+            tcp_closing_timeout_seconds=tcp_closing_timeout,
             udp_idle_timeout_seconds=_positive_number(
                 monitor_raw.get("udp_idle_timeout_seconds", 60),
                 "monitor.udp_idle_timeout_seconds",
@@ -156,6 +199,7 @@ class AppConfig:
         )
 
         web_raw = _optional_section(raw, "web")
+        _reject_unknown_keys(web_raw, _WEB_KEYS, "[web]")
         host = web_raw.get("host", "127.0.0.1")
         if not isinstance(host, str):
             raise ConfigurationError("web.host must be a loopback IPv4 address")
@@ -179,12 +223,19 @@ class AppConfig:
         web = WebConfig(host=str(host_address), port=port)
 
         storage_raw = _optional_section(raw, "storage")
+        _reject_unknown_keys(storage_raw, _STORAGE_KEYS, "[storage]")
         database_value = storage_raw.get("database_path", "/var/lib/dcnmc/state.db")
         if not isinstance(database_value, str) or not database_value:
             raise ConfigurationError("storage.database_path must be a path string")
-        storage = StorageConfig(database_path=Path(database_value))
+        database_path = Path(database_value)
+        if not database_path.is_absolute():
+            raise ConfigurationError(
+                "storage.database_path must be an absolute persistent path"
+            )
+        storage = StorageConfig(database_path=database_path)
 
         nft_raw = _optional_section(raw, "nftables")
+        _reject_unknown_keys(nft_raw, _NFTABLES_KEYS, "[nftables]")
         enabled = nft_raw.get("enabled", True)
         if not isinstance(enabled, bool):
             raise ConfigurationError("nftables.enabled must be true or false")
@@ -213,6 +264,16 @@ def _optional_section(raw: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise ConfigurationError(f"[{name}] must be a table")
     return value
+
+
+def _reject_unknown_keys(
+    raw: Mapping[str, Any], allowed: frozenset[str], location: str
+) -> None:
+    unknown = sorted(str(key) for key in raw if key not in allowed)
+    if unknown:
+        raise ConfigurationError(
+            f"unknown configuration key(s) at {location}: {', '.join(unknown)}"
+        )
 
 
 def load_config(path: str | Path) -> AppConfig:

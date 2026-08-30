@@ -20,7 +20,7 @@ lan_interface = "lan0"
 internal_network = "10.0.10.0/24"
 gateway_ips = ["10.0.10.1"]
 [storage]
-database_path = "state.db"
+database_path = "/tmp/dcnmc-test-state.db"
 [nftables]
 enabled = false
 """
@@ -41,6 +41,7 @@ class CliTests(unittest.TestCase):
                 result = main(["check-config", "--config", str(config)])
         self.assertEqual(result, 0)
         self.assertIn("valid: LAN lan0", output.getvalue())
+        self.assertIn("nftables enforcement disabled", output.getvalue())
 
     def test_replay_outputs_device_flow_json(self) -> None:
         outbound = (

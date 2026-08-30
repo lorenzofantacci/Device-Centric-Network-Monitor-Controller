@@ -163,6 +163,8 @@ class PolicyManagerTests(unittest.TestCase):
             policies.set_device_blocked("10.0.10.1", True)
         with self.assertRaises(PolicyValidationError):
             policies.set_destination_blocked("10.0.10.11", "224.0.0.1", True)
+        with self.assertRaises(PolicyValidationError):
+            policies.set_destination_blocked("10.0.10.11", "10.0.10.255", True)
         store.close()
 
     def test_mutation_reconciles_complete_desired_state(self) -> None:

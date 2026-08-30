@@ -407,7 +407,13 @@ class PolicyManager:
 
     def _validate_destination(self, value: str) -> str:
         address = _parse_ipv4(value, "destination")
-        if address.is_multicast or address.is_unspecified or address.is_loopback:
+        if (
+            address.is_multicast
+            or address.is_unspecified
+            or address.is_loopback
+            or address == self.internal_network.network_address
+            or address == self.internal_network.broadcast_address
+        ):
             raise PolicyValidationError(
                 "destination must be an exact unicast IPv4 address"
             )
