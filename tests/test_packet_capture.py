@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 from scapy.layers.dns import DNS, DNSQR, DNSRR
-from scapy.layers.inet import IP, TCP, UDP
+from scapy.layers.inet import GRE, IP, TCP, UDP
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 from scapy.utils import wrpcap
@@ -51,6 +51,37 @@ class PacketNormalizationTests(unittest.TestCase):
 
     def test_ignores_non_ipv4(self) -> None:
         self.assertIsNone(normalize_packet(Ether() / Raw(b"not ip")))
+
+    def test_does_not_treat_ip_in_ip_transport_as_outer_transport(self) -> None:
+        packet = (
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.1")
+            / IP(src="192.0.2.1", dst="203.0.113.1")
+            / TCP(sport=1234, dport=443)
+        )
+        normalized = normalize_packet(Ether(bytes(packet)))
+        assert normalized is not None
+        self.assertEqual(normalized.protocol, "OTHER")
+        self.assertIsNone(normalized.src_port)
+        self.assertIsNone(normalized.dst_port)
+
+    def test_does_not_treat_gre_transport_or_dns_as_outer_metadata(self) -> None:
+        packet = (
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.1")
+            / GRE()
+            / IP(src="192.0.2.1", dst="203.0.113.1")
+            / UDP(sport=53, dport=53000)
+            / DNS(
+                qr=1,
+                qd=DNSQR(qname="inner.test"),
+                an=DNSRR(rrname="inner.test", type="A", rdata="203.0.113.9"),
+            )
+        )
+        normalized = normalize_packet(Ether(bytes(packet)))
+        assert normalized is not None
+        self.assertEqual(normalized.protocol, "OTHER")
+        self.assertEqual(normalized.dns_answers, ())
 
 
 class PcapReplayTests(unittest.TestCase):

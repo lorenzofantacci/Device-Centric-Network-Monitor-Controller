@@ -204,6 +204,78 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(device.recent_flows[0].status, "closed")
         self.assertEqual(device.recent_flows[0].upload_packets, 3)
 
+    def test_client_initiated_reconnect_starts_new_generation(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10", flags=0x02))
+        tracker.process(
+            packet(
+                2,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x12,
+            )
+        )
+        tracker.process(packet(3, "10.0.10.11", "198.51.100.10", flags=0x11))
+        tracker.process(
+            packet(
+                4,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x11,
+            )
+        )
+        tracker.process(packet(5, "10.0.10.11", "198.51.100.10", flags=0x02))
+        device = tracker.device_snapshot("10.0.10.11", now=5)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.active_flows[0].flow_id, 2)
+        self.assertEqual(device.active_flows[0].status, "establishing")
+        self.assertEqual(device.recent_flows[0].upload_packets, 2)
+
+    def test_remote_initiated_reconnect_starts_new_generation(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        remote_syn = packet(
+            1,
+            "198.51.100.10",
+            "10.0.10.11",
+            sport=443,
+            dport=50000,
+            flags=0x02,
+        )
+        tracker.process(remote_syn)
+        tracker.process(packet(2, "10.0.10.11", "198.51.100.10", flags=0x12))
+        tracker.process(replace(remote_syn, timestamp=3, tcp_flags=0x11))
+        tracker.process(packet(4, "10.0.10.11", "198.51.100.10", flags=0x11))
+        tracker.process(replace(remote_syn, timestamp=5))
+        device = tracker.device_snapshot("10.0.10.11", now=5)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.active_flows[0].flow_id, 2)
+        self.assertEqual(device.active_flows[0].status, "establishing")
+        self.assertEqual(device.recent_flows[0].download_packets, 2)
+
+    def test_remote_syn_replaces_incompatible_active_generation(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        remote_syn = packet(
+            1,
+            "198.51.100.10",
+            "10.0.10.11",
+            sport=443,
+            dport=50000,
+            flags=0x02,
+        )
+        tracker.process(remote_syn)
+        tracker.process(packet(2, "10.0.10.11", "198.51.100.10", flags=0x12))
+        tracker.process(replace(remote_syn, timestamp=3))
+        device = tracker.device_snapshot("10.0.10.11", now=3)
+        assert device is not None
+        self.assertEqual(device.active_flows[0].flow_id, 2)
+        self.assertEqual(device.recent_flows[0].status, "replaced")
+
     def test_tcp_reset_closes_immediately(self) -> None:
         tracker = TrafficTracker(monitor_config())
         tracker.process(packet(1, "10.0.10.11", "198.51.100.10"))
@@ -329,6 +401,27 @@ class TrackerTests(unittest.TestCase):
         assert device is not None
         matching = next(
             flow for flow in device.active_flows if flow.remote_ip == "198.51.100.10"
+        )
+        self.assertIsNone(matching.dns_name)
+
+    def test_outbound_dns_response_does_not_create_received_context(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(
+            packet(
+                100,
+                "10.0.10.11",
+                "224.0.0.251",
+                protocol="UDP",
+                sport=5353,
+                dport=5353,
+                dns=(DnsAnswer("client.local", "203.0.113.9"),),
+            )
+        )
+        tracker.process(packet(101, "10.0.10.11", "203.0.113.9"))
+        device = tracker.device_snapshot("10.0.10.11", now=101)
+        assert device is not None
+        matching = next(
+            flow for flow in device.active_flows if flow.remote_ip == "203.0.113.9"
         )
         self.assertIsNone(matching.dns_name)
 

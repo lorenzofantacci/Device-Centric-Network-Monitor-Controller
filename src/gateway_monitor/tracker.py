@@ -252,15 +252,14 @@ class TrafficTracker:
 
     def process(self, packet: NormalizedPacket) -> AttributedPacket | None:
         attributed = attribute_packet(packet, self.config)
-        if attributed is None:
-            with self._lock:
-                self.packets_ignored += 1
-            return None
-
         with self._lock:
             self._last_packet_timestamp = max(
                 packet.timestamp, self._last_packet_timestamp or packet.timestamp
             )
+            if attributed is None:
+                self.packets_ignored += 1
+                return None
+
             device = self._devices.get(attributed.device_ip)
             if device is None:
                 device = DeviceState(
@@ -381,6 +380,8 @@ class TrafficTracker:
         destination.last_seen = max(destination.last_seen, packet.timestamp)
 
     def _update_dns(self, device: DeviceState, attributed: AttributedPacket) -> None:
+        if attributed.direction != "download":
+            return
         for answer in attributed.packet.dns_answers:
             try:
                 address = ip_address(answer.address)
@@ -419,23 +420,17 @@ class TrafficTracker:
         flow = self._active_flows.get(key)
         new_tcp_syn = (
             packet.protocol == "TCP"
-            and attributed.direction == "upload"
             and packet.tcp_flags & TCP_SYN
             and not packet.tcp_flags & TCP_ACK
         )
-        # A fresh client SYN starts a new generation once the prior generation
-        # progressed beyond an unanswered SYN. Repeated unanswered SYNs remain
-        # in one flow so retransmission does not inflate connection counts.
+        # A bare SYN from either endpoint starts a new generation once the prior
+        # generation progressed beyond an unanswered/simultaneous-open SYN.
+        # Repeated unanswered SYNs remain in one flow so retransmission does not
+        # inflate connection counts.
         if (
             flow is not None
             and new_tcp_syn
-            and (
-                flow.syn_from_remote
-                or not flow.syn_from_device
-                or flow.fin_from_device
-                or flow.fin_from_remote
-                or flow.reset_seen
-            )
+            and not self._syn_is_compatible_with_active(flow, attributed.direction)
         ):
             self._finalize(key, "replaced")
             flow = None
@@ -472,6 +467,21 @@ class TrafficTracker:
                 self._finalize(key, "reset")
             elif flow.fin_from_device and flow.fin_from_remote:
                 self._finalize(key, "closed")
+
+    @staticmethod
+    def _syn_is_compatible_with_active(flow: FlowState, direction: Direction) -> bool:
+        if flow.fin_from_device or flow.fin_from_remote or flow.reset_seen:
+            return False
+        same_side = (
+            flow.syn_from_device if direction == "upload" else flow.syn_from_remote
+        )
+        other_side = (
+            flow.syn_from_remote if direction == "upload" else flow.syn_from_device
+        )
+        # Exactly one observed SYN means this can still be a retransmission from
+        # that side or the other half of a simultaneous open. No observed SYN or
+        # SYNs from both sides means the active generation has already progressed.
+        return same_side != other_side
 
     def _count_flow_packet(self, flow: FlowState, attributed: AttributedPacket) -> None:
         packet = attributed.packet

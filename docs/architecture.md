@@ -21,7 +21,12 @@ can optionally preserve relative timing. Live expiry uses wall time; replay
 expires prior flows against each packet's recorded timestamp so historical
 PCAP results do not depend on when the file is replayed.
 
-The normalizer emits only:
+The normalizer emits only metadata from the selected outer IPv4 packet. TCP,
+UDP, and DNS are recognized only when they are direct payload layers; transport
+metadata nested inside IP-in-IP, GRE, or another encapsulation is not treated as
+the outer flow.
+
+It emits only:
 
 - timestamp;
 - Ethernet source/destination MAC when present;
@@ -83,9 +88,10 @@ The tracker observes, but does not fully validate, the TCP state machine:
 - any RST: completed as `reset`;
 - no relevant flags: `observed`, useful for capture that begins mid-connection.
 
-An outbound SYN retransmission remains in the same unestablished flow. A new SYN
-after the prior flow progressed replaces that generation. Idle TCP flows expire
-after `tcp_idle_timeout_seconds`; a one-sided FIN uses the shorter closing
+An initiating SYN retransmission remains in the same unestablished flow. A new
+initiating SYN from either endpoint after the prior flow progressed replaces
+that generation. Idle TCP flows expire after `tcp_idle_timeout_seconds`; a
+one-sided FIN uses the shorter closing
 timeout. A final ACK or other late packet arriving shortly after both FINs (or
 an RST) is counted into that completed flow rather than creating a false new
 flow; a fresh client SYN always starts the next generation.
@@ -115,9 +121,11 @@ for every normalized packet processed since startup.
 
 ## DNS context
 
-Observed plaintext DNS A answers are cached per device and destination address
-for `dns_context_seconds`. A displayed name means only that the device recently
-received that address in a DNS response. Shared addresses, cached answers,
+Observed plaintext DNS A answers received by a device are cached per device and
+destination address for `dns_context_seconds`. Client-originated DNS responses,
+including outbound mDNS announcements, are not learned. A displayed name means
+only that the device recently received that address in a DNS response. Shared
+addresses, cached answers,
 encrypted DNS, changing records, and unrelated connections make stronger
 attribution invalid.
 

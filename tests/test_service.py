@@ -84,6 +84,33 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.active_flows[0].remote_ip, "198.51.100.20")
         self.assertEqual(snapshot.recent_flows[0].status, "expired")
 
+    def test_ignored_tail_packet_advances_replay_snapshot_clock(self) -> None:
+        packets = [
+            Ether()
+            / IP(src="10.0.10.11", dst="198.51.100.10")
+            / UDP(sport=50000, dport=443),
+            Ether() / IP(src="192.0.2.1", dst="198.51.100.2") / UDP(sport=1, dport=2),
+        ]
+        packets[0].time = 100
+        packets[1].time = 200
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "ignored-tail.pcap"
+            wrpcap(str(path), packets)
+            tracker = TrafficTracker(monitor_config())
+            service = MonitorService(
+                PcapFileSource(path),
+                tracker,
+                run_expiry=False,
+                event_time_expiry=True,
+            )
+            service.start()
+            self.assertTrue(service.wait(2))
+        self.assertEqual(tracker.last_packet_timestamp, 200)
+        snapshot = tracker.network_snapshot(now=tracker.last_packet_timestamp)
+        self.assertEqual(snapshot.generated_at, 200)
+        self.assertEqual(snapshot.active_flow_count, 0)
+        self.assertEqual(snapshot.devices[0].upload_bytes_per_second, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
