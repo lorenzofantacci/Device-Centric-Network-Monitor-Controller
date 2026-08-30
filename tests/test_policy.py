@@ -1,6 +1,7 @@
 import json
 import subprocess
 import unittest
+from copy import deepcopy
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -92,6 +93,7 @@ class NftablesControllerTests(unittest.TestCase):
             ],
         )
         self.assertIn("delete table inet handle 42", ruleset)
+        self.assertIn("create table inet dcnmc", ruleset)
         self.assertIn(f'comment "{NFT_OWNER_COMMENT}"', ruleset)
         self.assertIn('iifname "lan0"', ruleset)
         self.assertIn("10.0.10.11 . 198.51.100.10", ruleset)
@@ -119,6 +121,46 @@ class NftablesControllerTests(unittest.TestCase):
             [call[0] for call in runner.calls],
             [["/usr/sbin/nft", "--json", "--handle", "list", "tables"]],
         )
+
+    def test_atomic_create_preserves_collision_introduced_before_apply(self) -> None:
+        class RacingCollisionRunner(FakeRunner):
+            def __init__(self) -> None:
+                super().__init__()
+                self.table: dict[str, object] | None = None
+
+            def run(self, arguments, *, input_text=None):  # type: ignore[no-untyped-def]
+                self.calls.append((list(arguments), input_text))
+                if "--json" in arguments:
+                    return CommandResult(0, stdout='{"nftables": []}')
+                if "--check" in arguments:
+                    # Another process wins the name after inspection/check.
+                    self.table = {
+                        "owner": "administrator",
+                        "objects": ["keep-this-rule"],
+                    }
+                    return CommandResult(0)
+                assert self.table is not None
+                if input_text and "create table inet dcnmc" in input_text:
+                    # nft create semantics reject the batch atomically.
+                    return CommandResult(1, stderr="File exists")
+                # This models the old implicit-add failure mode: following
+                # statements would operate on the colliding table.
+                self.table["objects"] = ["keep-this-rule", "application-object"]
+                return CommandResult(0)
+
+        runner = RacingCollisionRunner()
+        controller = NftablesController(
+            binary="/usr/sbin/nft", lan_interface="lan0", runner=runner
+        )
+        expected_collision = {
+            "owner": "administrator",
+            "objects": ["keep-this-rule"],
+        }
+        with self.assertRaisesRegex(NftablesError, "application failed.*File exists"):
+            controller.reconcile(["10.0.10.11"], [])
+        self.assertEqual(runner.table, deepcopy(expected_collision))
+        self.assertNotIn("delete table", runner.calls[2][1] or "")
+        self.assertIn("create table inet dcnmc", runner.calls[2][1] or "")
 
     def test_refuses_owned_table_without_valid_handle(self) -> None:
         class MissingHandleRunner(FakeRunner):

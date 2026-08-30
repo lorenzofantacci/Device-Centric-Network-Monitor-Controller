@@ -155,16 +155,19 @@ On startup and each mutation, the controller:
    `managed-by-dcnmc-v1` ownership comment and a valid kernel handle;
 3. validates every value again, including persisted values;
 4. renders a transaction that deletes only the verified table handle and
-   recreates `table inet dcnmc` with the ownership comment;
+   uses explicit `create table` semantics to acquire `inet dcnmc` with the
+   ownership comment before adding any sets, chain, or rules;
 5. runs `nft --check --file -`;
 6. applies the same text with `nft --file -`.
 
 No shell is used. A same-named table without the marker is treated as an
 unrelated collision and is left unchanged. Handle-based deletion also makes a
 same-name replacement between inspection and application fail rather than
-delete the replacement. If the owned table exists, deletion and recreation
-occur in one nftables transaction. The chain hooks `forward` at priority `-10`
-and drops:
+delete the replacement. If no table existed during inspection but another
+process creates one before application, explicit creation fails and nft rolls
+back the whole batch before adding application objects. If the owned table
+exists, deletion and recreation occur in that same atomic transaction. The
+chain hooks `forward` at priority `-10` and drops:
 
 - LAN-source packets from blocked devices;
 - LAN-destination packets to blocked devices;

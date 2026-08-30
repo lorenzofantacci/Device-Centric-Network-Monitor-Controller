@@ -312,55 +312,60 @@ class NftablesController:
             ):
                 raise PolicyValidationError("owned nftables table handle is invalid")
             lines.append(f"delete table {NFT_FAMILY} handle {owned_table_handle}")
-        lines.extend(
-            [
-                f"table {NFT_FAMILY} {NFT_TABLE} {{",
-                f'    comment "{NFT_OWNER_COMMENT}"',
-                "    set blocked_devices {",
-                "        type ipv4_addr",
-            ]
+        # ``create`` is deliberately used instead of the ruleset block's
+        # implicit ``add`` semantics. If a same-named table appears after the
+        # ownership inspection, creation fails and nft rolls back this entire
+        # transaction before any application-owned object can be installed.
+        lines.append(
+            f"create table {NFT_FAMILY} {NFT_TABLE} "
+            f'{{ comment "{NFT_OWNER_COMMENT}"; }}'
+        )
+        device_set = (
+            f"add set {NFT_FAMILY} {NFT_TABLE} blocked_devices {{ type ipv4_addr;"
         )
         if safe_devices:
             elements = ", ".join(safe_devices)
-            lines.append(f"        elements = {{ {elements} }}")
-        lines.extend(
-            [
-                "    }",
-                "    set blocked_device_destinations {",
-                "        type ipv4_addr . ipv4_addr",
-            ]
+            device_set += f" elements = {{ {elements} }};"
+        lines.append(device_set + " }")
+        destination_set = (
+            f"add set {NFT_FAMILY} {NFT_TABLE} blocked_device_destinations "
+            "{ type ipv4_addr . ipv4_addr;"
         )
         if safe_destinations:
             pairs = ", ".join(
                 f"{device} . {destination}" for device, destination in safe_destinations
             )
-            lines.append(f"        elements = {{ {pairs} }}")
+            destination_set += f" elements = {{ {pairs} }};"
+        lines.append(destination_set + " }")
         interface = self.lan_interface
         lines.extend(
             [
-                "    }",
-                "    chain forward {",
-                "        type filter hook forward priority -10; policy accept;",
                 (
-                    f'        iifname "{interface}" ip saddr @blocked_devices '
+                    f"add chain {NFT_FAMILY} {NFT_TABLE} forward "
+                    "{ type filter hook forward priority -10; policy accept; }"
+                ),
+                (
+                    f"add rule {NFT_FAMILY} {NFT_TABLE} forward "
+                    f'iifname "{interface}" ip saddr @blocked_devices '
                     'counter drop comment "dcnmc blocked device outbound"'
                 ),
                 (
-                    f'        oifname "{interface}" ip daddr @blocked_devices '
+                    f"add rule {NFT_FAMILY} {NFT_TABLE} forward "
+                    f'oifname "{interface}" ip daddr @blocked_devices '
                     'counter drop comment "dcnmc blocked device inbound"'
                 ),
                 (
-                    f'        iifname "{interface}" ip saddr . ip daddr '
+                    f"add rule {NFT_FAMILY} {NFT_TABLE} forward "
+                    f'iifname "{interface}" ip saddr . ip daddr '
                     "@blocked_device_destinations counter drop "
                     'comment "dcnmc blocked device destination outbound"'
                 ),
                 (
-                    f'        oifname "{interface}" ip daddr . ip saddr '
+                    f"add rule {NFT_FAMILY} {NFT_TABLE} forward "
+                    f'oifname "{interface}" ip daddr . ip saddr '
                     "@blocked_device_destinations counter drop "
                     'comment "dcnmc blocked device destination inbound"'
                 ),
-                "    }",
-                "}",
                 "",
             ]
         )
