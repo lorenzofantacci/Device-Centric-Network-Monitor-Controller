@@ -177,3 +177,69 @@ behavior, systemd sandbox behavior, forwarding/NAT and reboot persistence,
 two-client isolation, enforcement behavior, and exact tcpdump/tshark packet and
 `ip.len` comparisons remain unvalidated. The commands and acceptance thresholds
 for every item are in `docs/validation.md`.
+
+## 2026-08-31 — Independent-review remediation
+
+### Findings remediated
+
+- **BLOCKER — TCP connection generations:** bare initiating SYNs from either
+  endpoint now start a new generation after a completed or incompatible active
+  generation. Unanswered retransmissions and simultaneous-open SYNs remain in
+  the compatible active generation.
+- **BLOCKER — nftables ownership:** `inet dcnmc` now carries the exact
+  `managed-by-dcnmc-v1` table comment. Reconciliation accepts an existing table
+  only when both that marker and a positive kernel handle are present, then
+  deletes the verified handle in the checked transaction. A same-named
+  unmarked collision stops reconciliation before either transaction command.
+- **IMPORTANT — strict configuration:** unknown sections/keys, non-RFC1918
+  subnets, unusable client capacity, incompatible TCP timeouts, non-finite
+  numeric timeouts, and relative state paths are rejected. `check-config`
+  prints the effective nftables enforcement state.
+- **IMPORTANT — desired/applied policy:** desired SQLite rows and
+  last-confirmed applied state are separate. Nonzero nft exits, `OSError`, and
+  timeouts preserve the desired and prior applied states, retain an error,
+  suppress success labels, and make enabled-enforcement health return 503.
+  Disabled enforcement explicitly reports kernel state unknown and neither
+  inspects nor removes a possibly stale table.
+- **IMPORTANT — outer transport boundary:** only transport and DNS directly
+  carried by the selected outer IPv4 packet are normalized; IP-in-IP and GRE
+  inner layers cannot become outer flows or DNS context.
+- **IMPORTANT — replay event time:** every normalized packet advances the
+  replay clock, including packets ignored for device attribution, so expiry and
+  `generated_at` share the same final event timestamp.
+- **IMPORTANT — DNS direction:** only received DNS responses contribute device
+  context; client-originated responses and outbound mDNS announcements do not.
+- **MINOR contracts:** configuration enforces usable non-gateway client
+  capacity, internal and limited broadcast destination rejection, an absolute
+  persistent database path, RFC1918 subnet scope, and closing-timeout ordering.
+
+### Regression and final local evidence
+
+- **Unit/fixture/local integration:** all 78 tests pass. New regressions cover
+  client- and remote-initiated reconnects, incompatible active generations,
+  unowned nft table collision, missing table handle, runner exception/timeout,
+  preserved last-confirmed state, UI/health failure reporting, IP-in-IP, GRE,
+  ignored `t=100`/`t=200` replay tail, outbound DNS response, strict keys, and
+  the tightened configuration/policy contracts.
+- **Adversarial rerun:** 19 named reproducer tests pass independently of the
+  broad suite. `check-config` reports `nftables enforcement enabled` for the
+  example configuration.
+- **Static/package:** Ruff check and format verification pass for the complete
+  tree; Python bytecode compilation, dependency consistency, and
+  `git diff --check` pass. A wheel rebuilt from the remediated tree contains all
+  Python modules, templates, and CSS.
+- **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface, or
+  firewall command was run. No Linux/VM acceptance was attempted.
+
+### Residual risks introduced or made explicit
+
+- An unmarked table created by an earlier development version now causes a safe
+  startup failure and requires an administrator-reviewed migration.
+- The ownership comment and handle behavior, generated nft syntax, and systemd
+  capability boundary remain unit-tested only until the documented Ubuntu VM
+  acceptance is performed.
+- Applied state is last-confirmed in-process state, not continuous drift
+  detection; an external table edit can make it stale until reconciliation or
+  restart.
+- Strict validation intentionally rejects previously tolerated typoed,
+  non-RFC1918, relative-path, or inconsistent configurations.

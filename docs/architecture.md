@@ -176,12 +176,13 @@ gateway configuration.
 SQLite is desired state. The manager separately records the last policy that
 the current process confirmed as applied. A failed apply leaves desired state
 intact for a later reconciliation, preserves the last-confirmed applied state,
-marks enforcement unsynchronized, and exposes the durable error in the UI and
-health response. `OSError` and command timeout failures follow the same path as
-an nft nonzero exit. A successful later reconciliation clears the error. This
-is not continuous drift detection: an administrator changing the table after a
-successful reconciliation can make the in-process last-confirmed view stale
-until the next reconciliation or process restart.
+marks enforcement unsynchronized, and exposes the reconciliation error in the
+UI and health response for the lifetime of the process. `OSError` and command
+timeout failures follow the same path as an nft nonzero exit. A successful later
+reconciliation clears the error. This is not continuous drift detection: an
+administrator changing the table after a successful reconciliation can make
+the in-process last-confirmed view stale until the next reconciliation or
+process restart.
 
 When enforcement is disabled, the application does not invoke nft, inspect an
 existing table, or claim that kernel enforcement is absent. The UI states that
