@@ -35,8 +35,9 @@ No payload is retained after normalization.
 
 ## Attribution and direction
 
-A client is an IPv4 address inside `monitor.internal_network` that is not listed
-in `monitor.gateway_ips`.
+A client is a usable host IPv4 address inside `monitor.internal_network` that is
+not listed in `monitor.gateway_ips`; the subnet's network and broadcast
+addresses are excluded.
 
 - Client source, non-client destination: upload.
 - Non-client source, client destination: download.
