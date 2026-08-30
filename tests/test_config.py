@@ -139,6 +139,14 @@ enabled = false
         with self.assertRaisesRegex(ConfigurationError, "must be shorter"):
             AppConfig.from_mapping(raw)
 
+    def test_rejects_non_finite_timeout(self) -> None:
+        raw = {
+            **VALID,
+            "monitor": {**VALID["monitor"], "udp_idle_timeout_seconds": float("nan")},
+        }
+        with self.assertRaisesRegex(ConfigurationError, "positive number"):
+            AppConfig.from_mapping(raw)
+
 
 if __name__ == "__main__":
     unittest.main()
