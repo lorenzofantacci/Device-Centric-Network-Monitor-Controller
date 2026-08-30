@@ -18,7 +18,7 @@ class PacketNormalizationTests(unittest.TestCase):
         packet = (
             Ether(src="02:00:00:00:00:11", dst="02:00:00:00:00:01")
             / IP(src="10.0.10.11", dst="198.51.100.10")
-            / TCP(sport=50000, dport=443, flags="S")
+            / TCP(sport=50000, dport=443, flags="S", seq=1234, ack=5678)
             / Raw(b"hello")
         )
         packet.time = 1000.25
@@ -29,6 +29,8 @@ class PacketNormalizationTests(unittest.TestCase):
         self.assertEqual(normalized.dst_port, 443)
         self.assertEqual(normalized.ip_bytes, 45)
         self.assertEqual(normalized.tcp_flags, 0x02)
+        self.assertEqual(normalized.tcp_sequence, 1234)
+        self.assertEqual(normalized.tcp_acknowledgment, 5678)
         self.assertEqual(normalized.src_mac, "02:00:00:00:00:11")
 
     def test_extracts_plaintext_ipv4_dns_answers(self) -> None:

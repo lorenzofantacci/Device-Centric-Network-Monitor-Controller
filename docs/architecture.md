@@ -92,13 +92,16 @@ The tracker observes, but does not fully validate, the TCP state machine:
 - any RST: completed as `reset`;
 - no relevant flags: `observed`, useful for capture that begins mid-connection.
 
-An initiating SYN retransmission remains in the same unestablished flow. A new
-initiating SYN from either endpoint after the prior flow progressed replaces
-that generation. Idle TCP flows expire after `tcp_idle_timeout_seconds`; a
-one-sided FIN uses the shorter closing
-timeout. A final ACK or other late packet arriving shortly after both FINs (or
-an RST) is counted into that completed flow rather than creating a false new
-flow; a fresh client SYN always starts the next generation.
+The first bare SYN sequence number is retained for each direction. Repeating
+that same SYN remains in the generation even after a SYN-ACK was observed, and
+retransmitted SYN-ACKs also remain there. A different bare-SYN sequence from the
+same endpoint is incompatible with an active generation and replaces it. A
+first opposite-direction bare SYN is accepted only while a simultaneous open
+is still plausible. Any bare SYN after completion starts a new generation.
+Idle TCP flows expire after `tcp_idle_timeout_seconds`; a one-sided FIN uses the
+shorter closing timeout. A final ACK or other late packet arriving shortly
+after both FINs (or an RST) is counted into that completed flow rather than
+creating a false new flow.
 
 These states describe flags seen by this capture, not authoritative kernel
 conntrack state. Sequence validation and stream reassembly are out of scope.

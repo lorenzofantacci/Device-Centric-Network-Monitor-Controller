@@ -34,6 +34,8 @@ def packet(
     dport: int | None = 443,
     ip_bytes: int = 40,
     flags: int = 0,
+    seq: int = 1000,
+    ack: int = 0,
     src_mac: str | None = "02:00:00:00:00:11",
     dst_mac: str | None = "02:00:00:00:00:01",
     dns: tuple[DnsAnswer, ...] = (),
@@ -49,6 +51,8 @@ def packet(
         src_mac=src_mac,
         dst_mac=dst_mac,
         tcp_flags=flags,
+        tcp_sequence=seq if protocol == "TCP" else None,
+        tcp_acknowledgment=ack if protocol == "TCP" else None,
         dns_answers=dns,
     )
 
@@ -228,7 +232,7 @@ class TrackerTests(unittest.TestCase):
                 flags=0x11,
             )
         )
-        tracker.process(packet(5, "10.0.10.11", "198.51.100.10", flags=0x02))
+        tracker.process(packet(5, "10.0.10.11", "198.51.100.10", flags=0x02, seq=2000))
         device = tracker.device_snapshot("10.0.10.11", now=5)
         assert device is not None
         self.assertEqual(device.active_flow_count, 1)
@@ -250,7 +254,7 @@ class TrackerTests(unittest.TestCase):
         tracker.process(packet(2, "10.0.10.11", "198.51.100.10", flags=0x12))
         tracker.process(replace(remote_syn, timestamp=3, tcp_flags=0x11))
         tracker.process(packet(4, "10.0.10.11", "198.51.100.10", flags=0x11))
-        tracker.process(replace(remote_syn, timestamp=5))
+        tracker.process(replace(remote_syn, timestamp=5, tcp_sequence=2000))
         device = tracker.device_snapshot("10.0.10.11", now=5)
         assert device is not None
         self.assertEqual(device.active_flow_count, 1)
@@ -270,11 +274,122 @@ class TrackerTests(unittest.TestCase):
         )
         tracker.process(remote_syn)
         tracker.process(packet(2, "10.0.10.11", "198.51.100.10", flags=0x12))
-        tracker.process(replace(remote_syn, timestamp=3))
+        tracker.process(replace(remote_syn, timestamp=3, tcp_sequence=2000))
         device = tracker.device_snapshot("10.0.10.11", now=3)
         assert device is not None
         self.assertEqual(device.active_flows[0].flow_id, 2)
         self.assertEqual(device.recent_flows[0].status, "replaced")
+
+    def test_client_initial_syn_retransmission_after_syn_ack_stays_same_generation(
+        self,
+    ) -> None:
+        tracker = TrafficTracker(monitor_config())
+        initial_syn = packet(1, "10.0.10.11", "198.51.100.10", flags=0x02, seq=100)
+        tracker.process(initial_syn)
+        tracker.process(
+            packet(
+                2,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x12,
+                seq=900,
+                ack=101,
+            )
+        )
+        tracker.process(replace(initial_syn, timestamp=3))
+        device = tracker.device_snapshot("10.0.10.11", now=3)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.active_flows[0].flow_id, 1)
+        self.assertEqual(device.active_flows[0].upload_packets, 2)
+        self.assertEqual(device.active_flows[0].status, "established")
+        self.assertEqual(device.recent_flows, ())
+
+    def test_remote_initial_syn_retransmission_after_syn_ack_stays_same_generation(
+        self,
+    ) -> None:
+        tracker = TrafficTracker(monitor_config())
+        initial_syn = packet(
+            1,
+            "198.51.100.10",
+            "10.0.10.11",
+            sport=443,
+            dport=50000,
+            flags=0x02,
+            seq=900,
+        )
+        tracker.process(initial_syn)
+        tracker.process(
+            packet(
+                2,
+                "10.0.10.11",
+                "198.51.100.10",
+                flags=0x12,
+                seq=100,
+                ack=901,
+            )
+        )
+        tracker.process(replace(initial_syn, timestamp=3))
+        device = tracker.device_snapshot("10.0.10.11", now=3)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.active_flows[0].flow_id, 1)
+        self.assertEqual(device.active_flows[0].download_packets, 2)
+        self.assertEqual(device.active_flows[0].status, "established")
+        self.assertEqual(device.recent_flows, ())
+
+    def test_syn_ack_retransmissions_stay_in_the_active_generation(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10", flags=0x02, seq=100))
+        syn_ack = packet(
+            2,
+            "198.51.100.10",
+            "10.0.10.11",
+            sport=443,
+            dport=50000,
+            flags=0x12,
+            seq=900,
+            ack=101,
+        )
+        tracker.process(syn_ack)
+        tracker.process(replace(syn_ack, timestamp=3))
+        device = tracker.device_snapshot("10.0.10.11", now=3)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 1)
+        self.assertEqual(device.active_flows[0].flow_id, 1)
+        self.assertEqual(device.active_flows[0].download_packets, 2)
+        self.assertEqual(device.recent_flows, ())
+
+        reverse = TrafficTracker(monitor_config())
+        reverse.process(
+            packet(
+                1,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x02,
+                seq=900,
+            )
+        )
+        reverse_syn_ack = packet(
+            2,
+            "10.0.10.11",
+            "198.51.100.10",
+            flags=0x12,
+            seq=100,
+            ack=901,
+        )
+        reverse.process(reverse_syn_ack)
+        reverse.process(replace(reverse_syn_ack, timestamp=3))
+        reverse_device = reverse.device_snapshot("10.0.10.11", now=3)
+        assert reverse_device is not None
+        self.assertEqual(reverse_device.active_flow_count, 1)
+        self.assertEqual(reverse_device.active_flows[0].flow_id, 1)
+        self.assertEqual(reverse_device.active_flows[0].upload_packets, 2)
+        self.assertEqual(reverse_device.recent_flows, ())
 
     def test_tcp_reset_closes_immediately(self) -> None:
         tracker = TrafficTracker(monitor_config())
@@ -315,7 +430,7 @@ class TrackerTests(unittest.TestCase):
                 flags=0x12,
             )
         )
-        tracker.process(packet(10, "10.0.10.11", "198.51.100.10", flags=0x02))
+        tracker.process(packet(10, "10.0.10.11", "198.51.100.10", flags=0x02, seq=2000))
         device = tracker.device_snapshot("10.0.10.11", now=10)
         assert device is not None
         self.assertEqual(device.active_flow_count, 1)

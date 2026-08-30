@@ -28,6 +28,8 @@ class NormalizedPacket:
     src_mac: str | None
     dst_mac: str | None
     tcp_flags: int
+    tcp_sequence: int | None = None
+    tcp_acknowledgment: int | None = None
     dns_answers: tuple[DnsAnswer, ...] = ()
 
 
@@ -47,6 +49,8 @@ def normalize_packet(packet: Any) -> NormalizedPacket | None:
     src_port: int | None = None
     dst_port: int | None = None
     tcp_flags = 0
+    tcp_sequence: int | None = None
+    tcp_acknowledgment: int | None = None
 
     transport = ip_layer.payload
     if isinstance(transport, TCP):
@@ -54,6 +58,8 @@ def normalize_packet(packet: Any) -> NormalizedPacket | None:
         src_port = int(transport.sport)
         dst_port = int(transport.dport)
         tcp_flags = int(transport.flags)
+        tcp_sequence = int(transport.seq)
+        tcp_acknowledgment = int(transport.ack)
     elif isinstance(transport, UDP):
         protocol = "UDP"
         src_port = int(transport.sport)
@@ -74,6 +80,8 @@ def normalize_packet(packet: Any) -> NormalizedPacket | None:
         src_mac=src_mac,
         dst_mac=dst_mac,
         tcp_flags=tcp_flags,
+        tcp_sequence=tcp_sequence,
+        tcp_acknowledgment=tcp_acknowledgment,
         dns_answers=_dns_answers(transport),
     )
 

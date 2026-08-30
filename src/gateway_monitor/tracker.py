@@ -52,6 +52,8 @@ class FlowState:
     download_bytes: int = 0
     syn_from_device: bool = False
     syn_from_remote: bool = False
+    initial_syn_sequence_from_device: int | None = None
+    initial_syn_sequence_from_remote: int | None = None
     fin_from_device: bool = False
     fin_from_remote: bool = False
     reset_seen: bool = False
@@ -430,7 +432,9 @@ class TrafficTracker:
         if (
             flow is not None
             and new_tcp_syn
-            and not self._syn_is_compatible_with_active(flow, attributed.direction)
+            and not self._syn_is_compatible_with_active(
+                flow, attributed.direction, packet.tcp_sequence
+            )
         ):
             self._finalize(key, "replaced")
             flow = None
@@ -455,8 +459,12 @@ class TrafficTracker:
             if packet.tcp_flags & TCP_SYN:
                 if attributed.direction == "upload":
                     flow.syn_from_device = True
+                    if new_tcp_syn and flow.initial_syn_sequence_from_device is None:
+                        flow.initial_syn_sequence_from_device = packet.tcp_sequence
                 else:
                     flow.syn_from_remote = True
+                    if new_tcp_syn and flow.initial_syn_sequence_from_remote is None:
+                        flow.initial_syn_sequence_from_remote = packet.tcp_sequence
             if packet.tcp_flags & TCP_FIN:
                 if attributed.direction == "upload":
                     flow.fin_from_device = True
@@ -469,19 +477,33 @@ class TrafficTracker:
                 self._finalize(key, "closed")
 
     @staticmethod
-    def _syn_is_compatible_with_active(flow: FlowState, direction: Direction) -> bool:
+    def _syn_is_compatible_with_active(
+        flow: FlowState, direction: Direction, sequence: int | None
+    ) -> bool:
         if flow.fin_from_device or flow.fin_from_remote or flow.reset_seen:
             return False
-        same_side = (
-            flow.syn_from_device if direction == "upload" else flow.syn_from_remote
+        same_side_sequence = (
+            flow.initial_syn_sequence_from_device
+            if direction == "upload"
+            else flow.initial_syn_sequence_from_remote
         )
-        other_side = (
-            flow.syn_from_remote if direction == "upload" else flow.syn_from_device
+        other_side_sequence = (
+            flow.initial_syn_sequence_from_remote
+            if direction == "upload"
+            else flow.initial_syn_sequence_from_device
         )
-        # Exactly one observed SYN means this can still be a retransmission from
-        # that side or the other half of a simultaneous open. No observed SYN or
-        # SYNs from both sides means the active generation has already progressed.
-        return same_side != other_side
+        if same_side_sequence is not None:
+            # The same initial sequence is a retransmission even if the SYN-ACK
+            # has already been observed. A different sequence is incompatible
+            # with this still-active generation.
+            return sequence is not None and sequence == same_side_sequence
+        if other_side_sequence is None:
+            # A capture that began midstream has no compatible initiating SYN.
+            return False
+        # A first bare SYN from the opposite side is compatible only before the
+        # observed handshake progressed; this conservatively permits a
+        # simultaneous open without merging a later reverse-initiated connect.
+        return not (flow.syn_from_device and flow.syn_from_remote)
 
     def _count_flow_packet(self, flow: FlowState, attributed: AttributedPacket) -> None:
         packet = attributed.packet
