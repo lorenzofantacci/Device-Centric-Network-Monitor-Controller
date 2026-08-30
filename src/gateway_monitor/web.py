@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import secrets
+import time
 from typing import Any, Callable, Mapping
 
 from flask import (
@@ -22,6 +23,7 @@ from .tracker import TrafficTracker
 
 
 StatusProvider = Callable[[], Mapping[str, Any]]
+NowProvider = Callable[[], float]
 
 
 def create_app(
@@ -29,6 +31,7 @@ def create_app(
     policies: PolicyManager,
     *,
     status_provider: StatusProvider | None = None,
+    now_provider: NowProvider | None = None,
     csrf_token: str | None = None,
 ) -> Flask:
     app = Flask(__name__)
@@ -36,6 +39,7 @@ def create_app(
     app.secret_key = secret
     app.config["CSRF_TOKEN"] = secret
     provide_status = status_provider or (lambda: {})
+    provide_now = now_provider or time.time
 
     @app.context_processor
     def shared_context() -> dict[str, Any]:
@@ -77,14 +81,14 @@ def create_app(
     def index():
         return render_template(
             "index.html",
-            network=tracker.network_snapshot(),
+            network=tracker.network_snapshot(now=provide_now()),
             policy=policies.snapshot(),
             service=provide_status(),
         )
 
     @app.get("/devices/<device_ip>")
     def device_detail(device_ip: str):
-        device = tracker.device_snapshot(device_ip)
+        device = tracker.device_snapshot(device_ip, now=provide_now())
         if device is None:
             abort(404)
         policy = policies.snapshot()
@@ -103,7 +107,7 @@ def create_app(
 
     @app.get("/devices/<device_ip>/flows/<int:flow_id>")
     def flow_detail(device_ip: str, flow_id: int):
-        flow = tracker.flow_snapshot(device_ip, flow_id)
+        flow = tracker.flow_snapshot(device_ip, flow_id, now=provide_now())
         if flow is None:
             abort(404)
         return render_template("flow.html", flow=flow)
@@ -149,7 +153,7 @@ def create_app(
     @app.get("/healthz")
     def health():
         status = dict(provide_status())
-        snapshot = tracker.network_snapshot()
+        snapshot = tracker.network_snapshot(now=provide_now())
         status.update(
             {
                 "device_count": len(snapshot.devices),
@@ -169,4 +173,3 @@ def _require_csrf(app: Flask) -> None:
     expected = str(app.config["CSRF_TOKEN"])
     if not submitted or not secrets.compare_digest(submitted, expected):
         abort(400, "invalid CSRF token")
-

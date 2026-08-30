@@ -1,0 +1,145 @@
+# Architecture and semantics
+
+## Supported packet path
+
+The application observes the private Ethernet interface of an IPv4 gateway:
+
+```text
+client -> LAN capture -> route/FORWARD -> postrouting masquerade -> WAN
+client <- LAN capture <- route/FORWARD <- conntrack reverse NAT <- WAN
+```
+
+LAN capture is essential. Outbound WAN packets have already been masqueraded
+and no longer carry the client's private source address.
+
+## Shared capture boundary
+
+`LivePacketSource` and `PcapFileSource` both deliver Scapy packets to the same
+normalizer. The live source uses one-second bounded capture polls so shutdown
+does not wait indefinitely for another packet. Replay preserves file order and
+can optionally preserve relative timing.
+
+The normalizer emits only:
+
+- timestamp;
+- Ethernet source/destination MAC when present;
+- IPv4 source/destination;
+- TCP/UDP ports where present;
+- TCP flags;
+- IPv4 total length;
+- plaintext DNS A answers Scapy can decode.
+
+No payload is retained after normalization.
+
+## Attribution and direction
+
+A client is an IPv4 address inside `monitor.internal_network` that is not listed
+in `monitor.gateway_ips`.
+
+- Client source, non-client destination: upload.
+- Non-client source, client destination: download.
+- Two client endpoints: ignored as ambiguous. Same-subnet traffic normally
+  bypasses the router.
+- No client endpoint: ignored.
+- Client ↔ configured gateway traffic: attributed to the client even though it
+  is locally terminated rather than forwarded.
+
+The observed client-side Ethernet address becomes the device MAC. Enforcement
+uses the static client IP, not the MAC.
+
+## Byte accounting
+
+Every directional byte total sums the IPv4 `Total Length` field (`ip.len` in
+Wireshark/tshark). It includes the IPv4 header and transport payload, but excludes
+Ethernet headers, padding, and FCS. Retransmitted packets count again because
+they consumed observed network capacity.
+
+Independent comparison must use the same capture interval, interface, filter,
+and `ip.len` definition.
+
+## Flow definition
+
+The canonical key is already oriented around the attributed device:
+
+```text
+(protocol, device_ip, device_port, remote_ip, remote_port)
+```
+
+Reversing a packet therefore changes its direction counters but not its key.
+Two devices contacting an identical remote IP/port from an identical source port
+remain separate because `device_ip` is part of the key.
+
+### TCP
+
+The tracker observes, but does not fully validate, the TCP state machine:
+
+- SYN from one side: `establishing`;
+- SYN observed from both directions: `established`;
+- one FIN: `closing`;
+- FIN from both directions: completed as `closed`;
+- any RST: completed as `reset`;
+- no relevant flags: `observed`, useful for capture that begins mid-connection.
+
+An outbound SYN retransmission remains in the same unestablished flow. A new SYN
+after the prior flow progressed replaces that generation. Idle TCP flows expire
+after `tcp_idle_timeout_seconds`; a one-sided FIN uses the shorter closing
+timeout.
+
+These states describe flags seen by this capture, not authoritative kernel
+conntrack state. Sequence validation and stream reassembly are out of scope.
+
+### UDP
+
+UDP packets with the same device-oriented key are one flow until no packet is
+seen for `udp_idle_timeout_seconds`. There is no connection establishment or
+closure state.
+
+### Fragments and bounded state
+
+IPv4 fragments are not reassembled. A fragment without transport ports updates
+device counters as `OTHER` but cannot join a TCP/UDP flow. Recently completed or
+expired flows are bounded by `recent_flow_limit`; active flows remain until
+completion or timeout. Restart clears all observations.
+
+## DNS context
+
+Observed plaintext DNS A answers are cached per device and destination address
+for `dns_context_seconds`. A displayed name means only that the device recently
+received that address in a DNS response. Shared addresses, cached answers,
+encrypted DNS, changing records, and unrelated connections make stronger
+attribution invalid.
+
+## Web and concurrency
+
+Capture and expiry run in background threads. Tracker operations use one
+re-entrant lock to provide coherent snapshots. The Werkzeug server is threaded
+and bound to an IPv4 loopback address enforced by configuration validation.
+Policy forms use a process-random CSRF token. There is intentionally no remote
+authentication layer; remote access uses an SSH tunnel.
+
+## Restriction model
+
+SQLite stores desired policy only:
+
+- blocked client IPv4 addresses;
+- blocked `(client IPv4, exact destination IPv4)` pairs.
+
+On startup and each mutation, the controller:
+
+1. lists nftables tables as JSON;
+2. validates every value again, including persisted values;
+3. renders a transaction for only `table inet dcnmc`;
+4. runs `nft --check --file -`;
+5. applies the same text with `nft --file -`.
+
+No shell is used. If the owned table exists, deletion and recreation occur in
+one nftables transaction. The chain hooks `forward` at priority `-10` and drops:
+
+- LAN-source packets from blocked devices;
+- LAN-destination packets to blocked devices;
+- LAN-source device/destination pairs in the pair set.
+
+Its policy is `accept`; baseline routing/NAT remains separately owned by the
+gateway configuration. A failed apply leaves desired SQLite state intact so a
+later startup can reconcile it, and the UI reports that enforcement failed.
+

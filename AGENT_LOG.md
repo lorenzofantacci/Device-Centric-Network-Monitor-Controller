@@ -102,3 +102,36 @@ privileged Linux gateway.
 - **Static:** Python bytecode compilation and `git diff --check` pass.
 - **Safety:** no `nft` command or host-network mutation was executed. Generated
   nftables syntax still requires Linux `nft --check` and privileged acceptance.
+
+## 2026-08-31 — Reproducibility and deployment artifacts
+
+### Implemented
+
+- Added a deterministic 12-packet PCAP with two clients, DNS, bidirectional TCP
+  closure, UDP, and identical client/remote TCP endpoints across devices.
+- Replaced aspirational documentation with an honest status, explicit semantics,
+  installation steps, historical lab qualification, and an exact privileged
+  Linux acceptance procedure.
+- Added Ubuntu 24.04 example netplan, forwarding sysctl, baseline forwarding/NAT
+  tables, loopback application config, a capability-constrained systemd unit,
+  and a three-version GitHub Actions unit-test matrix.
+- Added artifact tests for the PCAP hash, local documentation links, deployment
+  configuration, service capabilities, and absence of global nftables flushes.
+
+### Validation
+
+- **Unit/fixture/local integration:** 47 tests pass after adding the committed
+  fixture and replay-clock regression test.
+- **Browser/local integration:** monitoring-only `serve-replay` rendered the
+  network, device, and reconstructed flow views; navigation and static CSS
+  worked; no browser console warnings/errors were reported.
+- Browser QA found and fixed historical replay snapshots incorrectly using wall
+  clock time, which had expired rates and DNS context in the UI.
+- **HTTP health:** fixture service reported 12 packets seen/normalized, two
+  devices, three active flows, no fatal error, and enforcement unavailable.
+- **Packaging:** a clean wheel build and isolated install included all templates
+  and CSS; installed `check-config` and PCAP replay reported 12 packets/two
+  devices.
+- **Not run:** Linux live capture, systemd, netplan, forwarding/NAT, real
+  nftables parsing/application, tcpdump/Wireshark comparison, VM reboot, and
+  two-client enforcement remain privileged acceptance work.

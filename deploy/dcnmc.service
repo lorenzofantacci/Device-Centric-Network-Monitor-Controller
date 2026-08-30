@@ -1,0 +1,36 @@
+[Unit]
+Description=Device-centric Linux gateway monitor/controller
+Documentation=https://github.com/lorenzofantacci/Device-Centric-Network-Monitor-Controller
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=dcnmc
+StateDirectoryMode=0700
+ConfigurationDirectory=dcnmc
+ExecStart=/opt/dcnmc/venv/bin/dcnmc run --config /etc/dcnmc/config.toml
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_PACKET AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
+

@@ -103,6 +103,22 @@ class WebTests(unittest.TestCase):
         self.assertIn(b"Enforcement is disabled", response.data)
         store.close()
 
+    def test_replay_clock_preserves_rates_and_dns_context(self) -> None:
+        tracker = populated_tracker()
+        last_seen = tracker.last_packet_timestamp
+        assert last_seen is not None
+        policies, store = policy_manager(None)
+        app = create_app(
+            tracker,
+            policies,
+            now_provider=lambda: last_seen,
+            csrf_token="test-token",
+        )
+        app.config["TESTING"] = True
+        response = app.test_client().get("/")
+        self.assertIn(b"8 B/s", response.data)
+        store.close()
+
     def test_health_reports_capture_failure(self) -> None:
         policies, store = policy_manager(None)
         app = create_app(
@@ -118,4 +134,3 @@ class WebTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

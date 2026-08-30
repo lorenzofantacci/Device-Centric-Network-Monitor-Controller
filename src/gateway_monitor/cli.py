@@ -121,7 +121,10 @@ def _serve_replay(config: AppConfig, pcap: Path) -> int:
         controller=None,
     )
     app = create_app(
-        tracker, policies, status_provider=lambda: service.status().as_dict()
+        tracker,
+        policies,
+        status_provider=lambda: service.status().as_dict(),
+        now_provider=lambda: tracker.last_packet_timestamp or time.time(),
     )
     try:
         return _serve(app, config)

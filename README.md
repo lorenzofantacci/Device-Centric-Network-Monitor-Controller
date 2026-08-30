@@ -1,22 +1,132 @@
-# Device-Centric Network Monitor & Controller  
+# Device-Centric Network Monitor & Controller
 
-A network activity monitoring application that extracts useful, device-specific network information and provides direct controls over traffic.
+A deliberately small Python application for observing and restricting IPv4
+client traffic on a Linux gateway.
 
-## Motivation  
+## Status
 
-I wanted to understand at a fundamental level what information could be extracted from a device's network activity, and how the mechanisms behind network monitoring and control work.
+The complete minimal-v1 code path is implemented. Configuration, PCAP replay,
+packet normalization, device attribution, flow tracking, aggregation, the web
+interface, SQLite policy persistence, and nftables transaction generation are
+covered by local automated tests.
 
-The project started from the idea of separating the traffic of multiple devices on a network and then turning raw packet data into useful, structured information about what each device is doing on the network.
+**Privileged Linux-gateway validation is still pending.** This repository does
+not claim that live capture, routing/NAT, systemd capabilities, or generated
+nftables rules have passed on the documented VM lab. Follow
+[`docs/validation.md`](docs/validation.md) before calling the release validated.
 
-The aim is to build a single application where that activity can be monitored, inspected and controlled.
+## What it does
 
-## Initial Architecture
+- Captures Ethernet/IPv4 traffic on a configured gateway LAN interface or
+  replays a PCAP through the same pipeline.
+- Attributes traffic to static-addressed LAN clients by private IP and observed
+  MAC address.
+- Combines both directions of a TCP or UDP conversation into a device-oriented
+  flow.
+- Reports directional packets and IPv4 `ip.len` bytes, rates, endpoints, ports,
+  protocol counts, top destinations, and time-bounded plaintext DNS context.
+- Serves a loopback-only network, device, and flow interface.
+- Persists whole-device and exact device/destination IPv4 restrictions.
+- Reconciles those restrictions into the application-owned `inet dcnmc`
+  nftables table without touching unrelated firewall tables.
 
-For the initial setup, the client VMs will connect to the internet through a Linux gateway VM. 
-The monitor will run on the gateway so that traffic from each client passes through the machine running it.
+It stores restriction policy, not packet payloads or traffic history.
 
-          Internet
-             |
-       Linux Gateway VM
-          /     \
-     Client A   Client B
+## Architecture
+
+```text
+Client A/B -> gateway LAN -> capture -> normalization -> attribution
+                                              -> flow/device aggregation -> UI
+
+UI policy action -> SQLite desired state -> checked nft transaction
+                                      -> inet dcnmc/FORWARD drop rules
+
+gateway FORWARD -> gateway NAT/WAN -> Internet
+```
+
+Capture occurs on the LAN before outbound masquerading, where client addresses
+are still visible. See [`docs/architecture.md`](docs/architecture.md) for exact
+attribution, flow, expiry, accounting, and control semantics.
+
+## Safe local replay
+
+These commands do not alter routes or firewall state:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+python -m unittest discover -s tests -v
+dcnmc check-config --config config.example.toml
+dcnmc replay --config config.example.toml \
+  --pcap tests/fixtures/reference.pcap --pretty
+dcnmc serve-replay --config config.example.toml \
+  --pcap tests/fixtures/reference.pcap
+```
+
+The replay UI listens at `http://127.0.0.1:8080`, disables enforcement, and
+labels itself monitoring-only. The committed PCAP contains synthetic TEST-NET
+traffic for two clients, not real user data.
+
+## Linux gateway deployment
+
+The supported v1 target is Ubuntu 24.04 LTS with:
+
+- one DHCP-configured WAN interface;
+- one Ethernet LAN interface with `10.0.10.1/24`;
+- static clients `10.0.10.11` and `10.0.10.12` using the gateway as their only
+  default route;
+- Python 3.11 or newer, nftables, tcpdump, and optional Wireshark/tshark;
+- `CAP_NET_RAW` for capture and `CAP_NET_ADMIN` for nftables reconciliation.
+
+Read [`docs/installation.md`](docs/installation.md) before using the artifacts
+under `deploy/`. They are examples that must be reviewed against the VM's real
+interface names and existing ruleset. Never apply them blindly over SSH without
+VM console access.
+
+## CLI
+
+```text
+dcnmc check-config --config PATH
+dcnmc replay --config PATH --pcap PATH [--pretty]
+dcnmc serve-replay --config PATH --pcap PATH
+dcnmc run --config PATH
+```
+
+`run` is the only command that opens live capture or invokes nftables, and only
+when `nftables.enabled = true`. The web service rejects non-loopback bind
+addresses; use an SSH tunnel for remote viewing:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 gateway-user@gateway-address
+```
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+python -m compileall -q src tests tools
+```
+
+The tests include a committed PCAP replay, multi-device endpoint collisions,
+TCP FIN/RST and expiry, UDP expiry, DNS context, SQLite reopen, nftables failure
+paths, hostile persisted values, CSRF, health reporting, and CLI output.
+
+## Honest limitations
+
+- IPv4 and static client addresses only.
+- TCP/UDP metadata flows, not TCP byte-stream reconstruction.
+- No IPv4 fragment reassembly, payload retention, TLS decryption, DPI,
+  application identification, domain blocking, or security verdicts.
+- DNS names are opportunistic, expiring observations—not proof of which
+  application produced a connection.
+- Device identity for enforcement is the configured private IPv4 address. MAC
+  addresses are observational.
+- Counters can differ from other tools if capture windows, interfaces, filters,
+  loss, or byte definitions differ.
+- One gateway process, in-memory live state, and no production throughput claim.
+- The local test suite cannot prove Linux privileges, routing/NAT persistence,
+  nftables hook interaction, or two-VM isolation.
+
+The exact remaining acceptance procedure is in
+[`docs/validation.md`](docs/validation.md).
