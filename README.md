@@ -28,7 +28,8 @@ nftables rules have passed on the documented VM lab. Follow
 - Serves a loopback-only network, device, and flow interface.
 - Persists whole-device and exact device/destination IPv4 restrictions.
 - Reconciles those restrictions into the application-owned `inet dcnmc`
-  nftables table without touching unrelated firewall tables.
+  nftables table, using an explicit ownership marker and kernel handle so a
+  same-named unrelated table is preserved.
 
 It stores restriction policy, not packet payloads or traffic history.
 
@@ -136,6 +137,11 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
   include up to one additional second. Per-device destination history retains
   only the most recently observed configured number of distinct addresses.
 - One gateway process, in-memory live state, and no production throughput claim.
+- Desired SQLite policy is distinguished from last-confirmed applied kernel
+  policy. Failed reconciliation remains visible and makes enforcement health
+  unhealthy until a later successful reconciliation.
+- Disabling the controller does not inspect or remove a table left by an earlier
+  enabled run; the UI reports kernel enforcement state as unknown.
 - The local test suite cannot prove Linux privileges, routing/NAT persistence,
   nftables hook interaction, or two-VM isolation.
 

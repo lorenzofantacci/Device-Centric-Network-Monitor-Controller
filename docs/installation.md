@@ -112,6 +112,13 @@ Then open `http://127.0.0.1:8080`.
 There is no in-place upgrade mechanism in v1. Reinstall from a reviewed commit,
 restart the service, and repeat acceptance tests.
 
+This version recognizes its table through the exact
+`managed-by-dcnmc-v1` table comment. An unmarked `inet dcnmc` table—including a
+table created by an earlier development build—is deliberately treated as
+unowned, and startup fails without changing it. Before upgrading, inspect the
+table and either preserve it under another name or explicitly delete it only
+after confirming that it belongs to this application.
+
 To stop application behavior without deleting policy:
 
 ```bash
@@ -125,6 +132,10 @@ only the application-owned table after reviewing it:
 sudo nft list table inet dcnmc
 sudo nft delete table inet dcnmc
 ```
+
+Likewise, changing `nftables.enabled` to `false` stops future controller calls
+but does not remove or inspect existing kernel rules. Do not interpret disabled
+controls as proof that traffic is unrestricted.
 
 Removing the baseline gateway tables or state database is deliberately not
 automated because those are destructive actions and may affect connectivity or

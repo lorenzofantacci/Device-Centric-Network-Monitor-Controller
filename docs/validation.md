@@ -204,10 +204,20 @@ sudo systemctl restart dcnmc.service
 sudo systemctl status dcnmc.service
 sudo journalctl -u dcnmc.service -n 100 --no-pager
 sudo nft list table inet dcnmc
+sudo nft --json --handle list tables
 ```
 
 Acceptance: both desired restrictions remain in SQLite and are reconstructed in
-nftables. Remove them through the UI and verify normal traffic.
+nftables. The JSON table object for `inet dcnmc` must contain comment
+`managed-by-dcnmc-v1` and a positive handle. Remove the restrictions through the
+UI and verify normal traffic.
+
+Create a disposable same-named table only in a snapshotted test VM after first
+stopping the service, give it no ownership comment, and restart the service.
+Acceptance: the service fails safely and the table remains byte-for-byte
+unchanged. Delete the disposable table after recording the result, then restart
+the service and require successful reconciliation. This collision test must
+never be run against an administrator table whose ownership is uncertain.
 
 ### 7. Final evidence record
 

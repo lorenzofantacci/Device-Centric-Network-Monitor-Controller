@@ -1,10 +1,12 @@
 import json
+import subprocess
 import unittest
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from gateway_monitor.policy import (
+    NFT_OWNER_COMMENT,
     CommandResult,
     EnforcementUnavailable,
     NftablesController,
@@ -18,9 +20,14 @@ from gateway_monitor.policy import (
 
 class FakeRunner:
     def __init__(
-        self, *, table_exists: bool = False, failure_at: int | None = None
+        self,
+        *,
+        table_exists: bool = False,
+        table_owned: bool = True,
+        failure_at: int | None = None,
     ) -> None:
         self.table_exists = table_exists
+        self.table_owned = table_owned
         self.failure_at = failure_at
         self.calls: list[tuple[list[str], str | None]] = []
 
@@ -31,7 +38,10 @@ class FakeRunner:
         if "--json" in arguments:
             tables = []
             if self.table_exists:
-                tables.append({"table": {"family": "inet", "name": "dcnmc"}})
+                table = {"family": "inet", "name": "dcnmc", "handle": 42}
+                if self.table_owned:
+                    table["comment"] = NFT_OWNER_COMMENT
+                tables.append({"table": table})
             return CommandResult(0, stdout=json.dumps({"nftables": tables}))
         return CommandResult(0)
 
@@ -76,12 +86,13 @@ class NftablesControllerTests(unittest.TestCase):
         self.assertEqual(
             [call[0] for call in runner.calls],
             [
-                ["/usr/sbin/nft", "--json", "list", "tables"],
+                ["/usr/sbin/nft", "--json", "--handle", "list", "tables"],
                 ["/usr/sbin/nft", "--check", "--file", "-"],
                 ["/usr/sbin/nft", "--file", "-"],
             ],
         )
-        self.assertIn("delete table inet dcnmc", ruleset)
+        self.assertIn("delete table inet handle 42", ruleset)
+        self.assertIn(f'comment "{NFT_OWNER_COMMENT}"', ruleset)
         self.assertIn('iifname "lan0"', ruleset)
         self.assertIn("10.0.10.11 . 198.51.100.10", ruleset)
         self.assertIn("ip daddr . ip saddr @blocked_device_destinations", ruleset)
@@ -96,6 +107,44 @@ class NftablesControllerTests(unittest.TestCase):
         with self.assertRaisesRegex(NftablesError, "rejected"):
             controller.reconcile([], [])
         self.assertEqual(len(runner.calls), 2)
+
+    def test_preserves_unowned_name_collision(self) -> None:
+        runner = FakeRunner(table_exists=True, table_owned=False)
+        controller = NftablesController(
+            binary="/usr/sbin/nft", lan_interface="lan0", runner=runner
+        )
+        with self.assertRaisesRegex(NftablesError, "without.*ownership marker"):
+            controller.reconcile([], [])
+        self.assertEqual(
+            [call[0] for call in runner.calls],
+            [["/usr/sbin/nft", "--json", "--handle", "list", "tables"]],
+        )
+
+    def test_refuses_owned_table_without_valid_handle(self) -> None:
+        class MissingHandleRunner(FakeRunner):
+            def run(self, arguments, *, input_text=None):  # type: ignore[no-untyped-def]
+                return CommandResult(
+                    0,
+                    stdout=json.dumps(
+                        {
+                            "nftables": [
+                                {
+                                    "table": {
+                                        "family": "inet",
+                                        "name": "dcnmc",
+                                        "comment": NFT_OWNER_COMMENT,
+                                    }
+                                }
+                            ]
+                        }
+                    ),
+                )
+
+        controller = NftablesController(
+            binary="/usr/sbin/nft", lan_interface="lan0", runner=MissingHandleRunner()
+        )
+        with self.assertRaisesRegex(NftablesError, "kernel handle"):
+            controller.reconcile([], [])
 
     def test_rejects_invalid_list_json(self) -> None:
         class InvalidRunner(FakeRunner):
@@ -125,7 +174,7 @@ class NftablesControllerTests(unittest.TestCase):
         )
         with self.assertRaises(PolicyValidationError):
             controller.render_ruleset(
-                table_exists=False,
+                owned_table_handle=None,
                 blocked_devices=["10.0.10.11; flush ruleset"],
                 blocked_destinations=[],
             )
@@ -201,6 +250,77 @@ class PolicyManagerTests(unittest.TestCase):
             policies.set_device_blocked("10.0.10.11", True)
         self.assertTrue(raised.exception.desired_state_persisted)
         self.assertEqual(store.blocked_devices(), ("10.0.10.11",))
+        snapshot = policies.snapshot()
+        self.assertFalse(snapshot.enforcement_synchronized)
+        self.assertIsNone(snapshot.applied_blocked_devices)
+        self.assertIn("rejected", snapshot.enforcement_error or "")
+        store.close()
+
+    def test_runner_oserror_and_timeout_are_policy_apply_failures(self) -> None:
+        for failure in (
+            OSError("nft disappeared"),
+            subprocess.TimeoutExpired(["/usr/sbin/nft"], 10),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+
+                class RaisingRunner(FakeRunner):
+                    def run(  # type: ignore[no-untyped-def]
+                        self, arguments, *, input_text=None
+                    ):
+                        if "--json" in arguments:
+                            return super().run(arguments, input_text=input_text)
+                        raise failure
+
+                store = PolicyStore(":memory:")
+                policies = manager(
+                    store,
+                    NftablesController(
+                        binary="/usr/sbin/nft",
+                        lan_interface="lan0",
+                        runner=RaisingRunner(),
+                    ),
+                )
+                with self.assertRaises(PolicyApplyError):
+                    policies.set_device_blocked("10.0.10.11", True)
+                snapshot = policies.snapshot()
+                self.assertEqual(snapshot.blocked_devices, ("10.0.10.11",))
+                self.assertFalse(snapshot.enforcement_synchronized)
+                self.assertIn(type(failure).__name__, snapshot.enforcement_error or "")
+                store.close()
+
+    def test_failed_change_preserves_last_confirmed_applied_state(self) -> None:
+        store = PolicyStore(":memory:")
+        runner = FakeRunner()
+        policies = manager(
+            store,
+            NftablesController(
+                binary="/usr/sbin/nft", lan_interface="lan0", runner=runner
+            ),
+        )
+        policies.set_device_blocked("10.0.10.11", True)
+        runner.failure_at = len(runner.calls) + 2
+        with self.assertRaises(PolicyApplyError):
+            policies.set_destination_blocked("10.0.10.11", "198.51.100.10", True)
+        snapshot = policies.snapshot()
+        self.assertEqual(snapshot.blocked_devices, ("10.0.10.11",))
+        self.assertEqual(
+            snapshot.blocked_destinations,
+            (("10.0.10.11", "198.51.100.10"),),
+        )
+        self.assertEqual(snapshot.applied_blocked_devices, ("10.0.10.11",))
+        self.assertEqual(snapshot.applied_blocked_destinations, ())
+        self.assertFalse(snapshot.enforcement_synchronized)
+        store.close()
+
+    def test_disabled_enforcement_reports_kernel_state_unknown(self) -> None:
+        store = PolicyStore(":memory:")
+        policies = manager(store, None)
+        policies.reconcile()
+        snapshot = policies.snapshot()
+        self.assertFalse(snapshot.enforcement_available)
+        self.assertFalse(snapshot.enforcement_synchronized)
+        self.assertIsNone(snapshot.applied_blocked_devices)
+        self.assertIn("not inspected or removed", snapshot.enforcement_error or "")
         store.close()
 
     def test_reconcile_revalidates_tampered_persisted_device(self) -> None:

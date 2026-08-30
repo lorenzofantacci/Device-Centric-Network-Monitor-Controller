@@ -23,6 +23,7 @@ td small { display:block; }
 .button.danger { border-color:var(--danger); background:var(--danger); color:#220404; }
 .tag { display:inline-block; padding:.15rem .45rem; border-radius:99px; color:var(--accent); background:#17352f; font-size:.8rem; }
 .tag.danger { color:var(--danger); background:#3a2021; }
+.tag.warning { color:var(--warn); background:#3a321c; }
 .notice { margin-bottom:1rem; padding:.8rem 1rem; border-left:4px solid var(--accent); background:var(--panel); }
 .notice.warning { border-color:var(--warn); }.notice.error { border-color:var(--danger); }.notice.success { border-color:var(--accent); }
 .inline-form { display:flex; align-items:end; flex-wrap:wrap; gap:.75rem; margin-top:1rem; }

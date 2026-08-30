@@ -20,15 +20,28 @@
   <section>
     <div class="section-title"><h2>Network restriction</h2></div>
     {% if policy.enforcement_available %}
+      {% if not policy.enforcement_synchronized %}
+        <div class="notice error">Desired policy is not confirmed in nftables: {{ policy.enforcement_error or 'reconciliation has not completed' }}.</div>
+        <p>Last confirmed device state:
+          {% if applied_device_blocked is none %}<strong>unknown</strong>{% elif applied_device_blocked %}<strong>blocked</strong>{% else %}<strong>allowed</strong>{% endif %}.
+        </p>
+        <p>Last confirmed destination blocks:
+          {% if applied_blocked_destinations is none %}<strong>unknown</strong>{% elif applied_blocked_destinations %}{% for destination in applied_blocked_destinations|sort %}<code>{{ destination }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<strong>none</strong>{% endif %}.
+        </p>
+      {% endif %}
       <form method="post" action="{{ url_for('device_restriction', device_ip=device.ip) }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         {% if device_blocked %}
           <input type="hidden" name="action" value="unblock">
-          <button class="button" type="submit">Unblock device</button>
-          <span class="tag danger">all forwarded traffic blocked</span>
+          <button class="button" type="submit">Remove desired device block</button>
         {% else %}
           <input type="hidden" name="action" value="block">
           <button class="button danger" type="submit">Block device</button>
+        {% endif %}
+        {% if policy.enforcement_synchronized and device_blocked %}
+          <span class="tag danger">all forwarded traffic blocked</span>
+        {% elif not policy.enforcement_synchronized %}
+          <span class="tag warning">desired state not confirmed</span>
         {% endif %}
       </form>
       <form class="inline-form" method="post" action="{{ url_for('destination_restriction', device_ip=device.ip) }}">
@@ -41,6 +54,9 @@
         <ul class="policies">
           {% for destination in blocked_destinations|sort %}
             <li><code>{{ destination }}</code>
+              {% if not policy.enforcement_synchronized %}
+                {% if applied_blocked_destinations is none %}<span class="tag warning">applied state unknown</span>{% elif destination in applied_blocked_destinations %}<span class="tag">last confirmed applied</span>{% else %}<span class="tag warning">not confirmed applied</span>{% endif %}
+              {% endif %}
               <form method="post" action="{{ url_for('destination_restriction', device_ip=device.ip) }}">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <input type="hidden" name="destination" value="{{ destination }}">
@@ -52,7 +68,7 @@
         </ul>
       {% endif %}
     {% else %}
-      <p>Enforcement is disabled in configuration. Controls do not store pretend policy.</p>
+      <p>Enforcement is disabled in configuration. Controls do not store pretend policy. Existing <code>inet dcnmc</code> kernel rules are not inspected or removed; inspect or remove them explicitly before assuming traffic is unrestricted.</p>
     {% endif %}
   </section>
 

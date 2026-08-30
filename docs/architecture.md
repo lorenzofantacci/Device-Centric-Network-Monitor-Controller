@@ -151,18 +151,39 @@ SQLite stores desired policy only:
 On startup and each mutation, the controller:
 
 1. lists nftables tables as JSON;
-2. validates every value again, including persisted values;
-3. renders a transaction for only `table inet dcnmc`;
-4. runs `nft --check --file -`;
-5. applies the same text with `nft --file -`.
+2. refuses an existing `inet dcnmc` table unless it carries the exact
+   `managed-by-dcnmc-v1` ownership comment and a valid kernel handle;
+3. validates every value again, including persisted values;
+4. renders a transaction that deletes only the verified table handle and
+   recreates `table inet dcnmc` with the ownership comment;
+5. runs `nft --check --file -`;
+6. applies the same text with `nft --file -`.
 
-No shell is used. If the owned table exists, deletion and recreation occur in
-one nftables transaction. The chain hooks `forward` at priority `-10` and drops:
+No shell is used. A same-named table without the marker is treated as an
+unrelated collision and is left unchanged. Handle-based deletion also makes a
+same-name replacement between inspection and application fail rather than
+delete the replacement. If the owned table exists, deletion and recreation
+occur in one nftables transaction. The chain hooks `forward` at priority `-10`
+and drops:
 
 - LAN-source packets from blocked devices;
 - LAN-destination packets to blocked devices;
 - both directions of LAN device/destination pairs in the pair set.
 
 Its policy is `accept`; baseline routing/NAT remains separately owned by the
-gateway configuration. A failed apply leaves desired SQLite state intact so a
-later startup can reconcile it, and the UI reports that enforcement failed.
+gateway configuration.
+
+SQLite is desired state. The manager separately records the last policy that
+the current process confirmed as applied. A failed apply leaves desired state
+intact for a later reconciliation, preserves the last-confirmed applied state,
+marks enforcement unsynchronized, and exposes the durable error in the UI and
+health response. `OSError` and command timeout failures follow the same path as
+an nft nonzero exit. A successful later reconciliation clears the error. This
+is not continuous drift detection: an administrator changing the table after a
+successful reconciliation can make the in-process last-confirmed view stale
+until the next reconciliation or process restart.
+
+When enforcement is disabled, the application does not invoke nft, inspect an
+existing table, or claim that kernel enforcement is absent. The UI states that
+kernel policy is unknown and that any prior `inet dcnmc` table must be inspected
+or removed explicitly.

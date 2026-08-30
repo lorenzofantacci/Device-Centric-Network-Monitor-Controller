@@ -94,12 +94,28 @@ def create_app(
             for device_address, destination in policy.blocked_destinations
             if device_address == device_ip
         }
+        applied_device_blocked = (
+            None
+            if policy.applied_blocked_devices is None
+            else device_ip in policy.applied_blocked_devices
+        )
+        applied_blocked_destinations = (
+            None
+            if policy.applied_blocked_destinations is None
+            else {
+                destination
+                for device_address, destination in policy.applied_blocked_destinations
+                if device_address == device_ip
+            }
+        )
         return render_template(
             "device.html",
             device=device,
             policy=policy,
             device_blocked=device_ip in policy.blocked_devices,
             blocked_destinations=blocked_destinations,
+            applied_device_blocked=applied_device_blocked,
+            applied_blocked_destinations=applied_blocked_destinations,
         )
 
     @app.get("/devices/<device_ip>/flows/<int:flow_id>")
@@ -149,14 +165,20 @@ def create_app(
     def health():
         status = dict(provide_status())
         snapshot = tracker.network_snapshot(now=provide_now())
+        policy = policies.snapshot()
         status.update(
             {
                 "device_count": len(snapshot.devices),
                 "active_flow_count": snapshot.active_flow_count,
-                "enforcement_available": policies.snapshot().enforcement_available,
+                "enforcement_available": policy.enforcement_available,
+                "enforcement_synchronized": policy.enforcement_synchronized,
+                "enforcement_error": policy.enforcement_error,
+                "kernel_policy_known": policy.applied_blocked_devices is not None,
             }
         )
-        healthy = not status.get("fatal_error")
+        healthy = not status.get("fatal_error") and (
+            not policy.enforcement_available or policy.enforcement_synchronized
+        )
         status["ok"] = healthy
         return jsonify(status), 200 if healthy else 503
 

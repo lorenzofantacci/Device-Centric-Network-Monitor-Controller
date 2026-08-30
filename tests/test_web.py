@@ -3,7 +3,7 @@ import unittest
 from ipaddress import IPv4Address, IPv4Network
 
 from gateway_monitor.packet import NormalizedPacket
-from gateway_monitor.policy import PolicyManager, PolicyStore
+from gateway_monitor.policy import NftablesError, PolicyManager, PolicyStore
 from gateway_monitor.tracker import TrafficTracker
 from gateway_monitor.web import create_app
 from tests.test_tracker import monitor_config
@@ -12,8 +12,11 @@ from tests.test_tracker import monitor_config
 class RecordingController:
     def __init__(self) -> None:
         self.calls: list[tuple[tuple[str, ...], tuple[tuple[str, str], ...]]] = []
+        self.failure: str | None = None
 
     def reconcile(self, devices, destinations):  # type: ignore[no-untyped-def]
+        if self.failure is not None:
+            raise NftablesError(self.failure)
         self.calls.append((tuple(devices), tuple(destinations)))
         return "test ruleset"
 
@@ -40,15 +43,14 @@ def populated_tracker() -> TrafficTracker:
 
 def policy_manager(controller) -> tuple[PolicyManager, PolicyStore]:  # type: ignore[no-untyped-def]
     store = PolicyStore(":memory:")
-    return (
-        PolicyManager(
-            store=store,
-            internal_network=IPv4Network("10.0.10.0/24"),
-            gateway_ips=frozenset({IPv4Address("10.0.10.1")}),
-            controller=controller,
-        ),
-        store,
+    policies = PolicyManager(
+        store=store,
+        internal_network=IPv4Network("10.0.10.0/24"),
+        gateway_ips=frozenset({IPv4Address("10.0.10.1")}),
+        controller=controller,
     )
+    policies.reconcile()
+    return policies, store
 
 
 class WebTests(unittest.TestCase):
@@ -101,6 +103,37 @@ class WebTests(unittest.TestCase):
         app.config["TESTING"] = True
         response = app.test_client().get("/devices/10.0.10.11")
         self.assertIn(b"Enforcement is disabled", response.data)
+        self.assertIn(b"not inspected or removed", response.data)
+        store.close()
+
+    def test_failed_apply_is_persistently_unconfirmed_and_unhealthy(self) -> None:
+        controller = RecordingController()
+        policies, store = policy_manager(controller)
+        controller.failure = "simulated nft failure"
+        app = create_app(
+            populated_tracker(),
+            policies,
+            status_provider=lambda: {"fatal_error": None},
+            csrf_token="test-token",
+        )
+        app.config["TESTING"] = True
+        client = app.test_client()
+        response = client.post(
+            "/devices/10.0.10.11/restriction",
+            data={"action": "block", "_csrf": "test-token"},
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"not confirmed in nftables", response.data)
+        self.assertNotIn(b"all forwarded traffic blocked", response.data)
+        policy = policies.snapshot()
+        self.assertEqual(policy.blocked_devices, ("10.0.10.11",))
+        self.assertEqual(policy.applied_blocked_devices, ())
+        self.assertFalse(policy.enforcement_synchronized)
+        health = client.get("/healthz")
+        self.assertEqual(health.status_code, 503)
+        self.assertFalse(health.get_json()["enforcement_synchronized"])
+        self.assertIn("simulated nft failure", health.get_json()["enforcement_error"])
         store.close()
 
     def test_replay_clock_preserves_rates_and_dns_context(self) -> None:

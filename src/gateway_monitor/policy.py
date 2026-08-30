@@ -16,6 +16,7 @@ from typing import Protocol
 
 NFT_FAMILY = "inet"
 NFT_TABLE = "dcnmc"
+NFT_OWNER_COMMENT = "managed-by-dcnmc-v1"
 _INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 
 
@@ -81,7 +82,11 @@ class SubprocessCommandRunner:
 class PolicySnapshot:
     blocked_devices: tuple[str, ...]
     blocked_destinations: tuple[tuple[str, str], ...]
+    applied_blocked_devices: tuple[str, ...] | None
+    applied_blocked_destinations: tuple[tuple[str, str], ...] | None
     enforcement_available: bool
+    enforcement_synchronized: bool
+    enforcement_error: str | None
 
 
 class PolicyStore:
@@ -199,28 +204,37 @@ class NftablesController:
         blocked_devices: Sequence[str],
         blocked_destinations: Sequence[tuple[str, str]],
     ) -> str:
-        exists = self._table_exists()
+        owned_table_handle = self._owned_table_handle()
         ruleset = self.render_ruleset(
-            table_exists=exists,
+            owned_table_handle=owned_table_handle,
             blocked_devices=blocked_devices,
             blocked_destinations=blocked_destinations,
         )
-        check = self.runner.run(
-            [self.binary, "--check", "--file", "-"], input_text=ruleset
+        check = self._run_command(
+            [self.binary, "--check", "--file", "-"],
+            input_text=ruleset,
+            operation="nftables policy validation failed",
         )
         if check.returncode != 0:
             raise NftablesError(
                 f"nftables rejected generated policy: {check.stderr.strip()}"
             )
-        apply = self.runner.run([self.binary, "--file", "-"], input_text=ruleset)
+        apply = self._run_command(
+            [self.binary, "--file", "-"],
+            input_text=ruleset,
+            operation="nftables policy application failed",
+        )
         if apply.returncode != 0:
             raise NftablesError(
                 f"nftables policy application failed: {apply.stderr.strip()}"
             )
         return ruleset
 
-    def _table_exists(self) -> bool:
-        result = self.runner.run([self.binary, "--json", "list", "tables"])
+    def _owned_table_handle(self) -> int | None:
+        result = self._run_command(
+            [self.binary, "--json", "--handle", "list", "tables"],
+            operation="cannot inspect nftables tables",
+        )
         if result.returncode != 0:
             raise NftablesError(
                 f"cannot inspect nftables tables: {result.stderr.strip()}"
@@ -234,18 +248,48 @@ class NftablesController:
             ) from exc
         if not isinstance(entries, list):
             raise NftablesError("nft returned invalid JSON while listing tables")
-        return any(
-            isinstance(entry, dict)
+        matches = [
+            entry["table"]
+            for entry in entries
+            if isinstance(entry, dict)
             and isinstance(entry.get("table"), dict)
             and entry["table"].get("family") == NFT_FAMILY
             and entry["table"].get("name") == NFT_TABLE
-            for entry in entries
-        )
+        ]
+        if not matches:
+            return None
+        if len(matches) != 1:
+            raise NftablesError("nft returned duplicate inet dcnmc tables")
+        table = matches[0]
+        if table.get("comment") != NFT_OWNER_COMMENT:
+            raise NftablesError(
+                "refusing to replace existing inet dcnmc table without the "
+                "dcnmc ownership marker"
+            )
+        handle = table.get("handle")
+        if isinstance(handle, bool) or not isinstance(handle, int) or handle <= 0:
+            raise NftablesError(
+                "owned inet dcnmc table has no valid kernel handle; "
+                "refusing replacement"
+            )
+        return handle
+
+    def _run_command(
+        self,
+        arguments: Sequence[str],
+        *,
+        input_text: str | None = None,
+        operation: str,
+    ) -> CommandResult:
+        try:
+            return self.runner.run(arguments, input_text=input_text)
+        except (OSError, subprocess.TimeoutExpired, TimeoutError) as exc:
+            raise NftablesError(f"{operation}: {type(exc).__name__}: {exc}") from exc
 
     def render_ruleset(
         self,
         *,
-        table_exists: bool,
+        owned_table_handle: int | None,
         blocked_devices: Sequence[str],
         blocked_destinations: Sequence[tuple[str, str]],
     ) -> str:
@@ -260,11 +304,18 @@ class NftablesController:
             for device, destination in blocked_destinations
         )
         lines: list[str] = []
-        if table_exists:
-            lines.append(f"delete table {NFT_FAMILY} {NFT_TABLE}")
+        if owned_table_handle is not None:
+            if (
+                isinstance(owned_table_handle, bool)
+                or not isinstance(owned_table_handle, int)
+                or owned_table_handle <= 0
+            ):
+                raise PolicyValidationError("owned nftables table handle is invalid")
+            lines.append(f"delete table {NFT_FAMILY} handle {owned_table_handle}")
         lines.extend(
             [
                 f"table {NFT_FAMILY} {NFT_TABLE} {{",
+                f'    comment "{NFT_OWNER_COMMENT}"',
                 "    set blocked_devices {",
                 "        type ipv4_addr",
             ]
@@ -330,21 +381,54 @@ class PolicyManager:
         self.gateway_ips = gateway_ips
         self.controller = controller
         self._lock = RLock()
+        self._applied_devices: tuple[str, ...] | None = None
+        self._applied_destinations: tuple[tuple[str, str], ...] | None = None
+        self._reconciliation_error: str | None = (
+            "nftables enforcement is disabled; existing kernel rules are not "
+            "inspected or removed"
+            if controller is None
+            else "nftables policy has not been reconciled"
+        )
 
     def snapshot(self) -> PolicySnapshot:
         with self._lock:
+            devices = self.store.blocked_devices()
+            destinations = self.store.blocked_destinations()
+            synchronized = (
+                self.controller is not None
+                and self._reconciliation_error is None
+                and self._applied_devices == devices
+                and self._applied_destinations == destinations
+            )
             return PolicySnapshot(
-                blocked_devices=self.store.blocked_devices(),
-                blocked_destinations=self.store.blocked_destinations(),
+                blocked_devices=devices,
+                blocked_destinations=destinations,
+                applied_blocked_devices=self._applied_devices,
+                applied_blocked_destinations=self._applied_destinations,
                 enforcement_available=self.controller is not None,
+                enforcement_synchronized=synchronized,
+                enforcement_error=self._reconciliation_error,
             )
 
     def reconcile(self) -> None:
         with self._lock:
             if self.controller is None:
+                self._applied_devices = None
+                self._applied_destinations = None
+                self._reconciliation_error = (
+                    "nftables enforcement is disabled; existing kernel rules are "
+                    "not inspected or removed"
+                )
                 return
-            devices, destinations = self._validated_desired_state()
-            self.controller.reconcile(devices, destinations)
+            try:
+                devices, destinations = self._validated_desired_state()
+                self.controller.reconcile(devices, destinations)
+            except (NftablesError, PolicyValidationError) as exc:
+                self._reconciliation_error = str(exc)
+                raise
+            self._applied_devices = devices
+            self._applied_destinations = destinations
+            self._reconciliation_error = None
 
     def set_device_blocked(self, device_ip: str, blocked: bool) -> None:
         with self._lock:

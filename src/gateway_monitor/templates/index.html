@@ -13,7 +13,9 @@
     <div class="notice error">Capture failure: {{ service.get('fatal_error') }}</div>
   {% endif %}
   {% if not policy.enforcement_available %}
-    <div class="notice warning">Monitoring only: nftables enforcement is disabled.</div>
+    <div class="notice warning">Monitoring only: the nftables controller is disabled. Existing <code>inet dcnmc</code> kernel rules are not inspected or removed, so kernel enforcement state is unknown.</div>
+  {% elif not policy.enforcement_synchronized %}
+    <div class="notice error">Desired policy is not confirmed in nftables: {{ policy.enforcement_error or 'reconciliation has not completed' }}.</div>
   {% endif %}
 
   <section class="metrics">
@@ -35,7 +37,17 @@
               <td>{{ device.download_bytes_per_second|rate }}</td>
               <td>{{ device.upload_bytes|bytes }} / {{ device.download_bytes|bytes }}</td>
               <td>{{ device.active_flow_count }}</td>
-              <td>{% if device.ip in policy.blocked_devices %}<span class="tag danger">blocked</span>{% else %}<span class="tag">allowed</span>{% endif %}</td>
+              <td>
+                {% if not policy.enforcement_available %}
+                  <span class="tag warning">kernel state unknown</span>
+                {% elif not policy.enforcement_synchronized %}
+                  {% if device.ip in policy.blocked_devices %}<span class="tag warning">block desired · not confirmed</span>{% else %}<span class="tag warning">allow desired · not confirmed</span>{% endif %}
+                {% elif device.ip in policy.applied_blocked_devices %}
+                  <span class="tag danger">blocked</span>
+                {% else %}
+                  <span class="tag">allowed</span>
+                {% endif %}
+              </td>
             </tr>
           {% endfor %}
         </tbody>
