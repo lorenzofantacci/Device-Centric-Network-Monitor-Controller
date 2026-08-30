@@ -243,3 +243,73 @@ for every item are in `docs/validation.md`.
   restart.
 - Strict validation intentionally rejects previously tolerated typoed,
   non-RFC1918, relative-path, or inconsistent configurations.
+
+## 2026-08-31 — Second independent-review remediation
+
+### Findings remediated
+
+- **BLOCKER — nftables ownership TOCTOU:** generated transactions now use
+  explicit `create table inet dcnmc` before adding any application objects. A
+  same-named table present before inspection is rejected by the ownership
+  check. A table introduced after inspection/check makes explicit creation fail
+  and nft atomically rolls back the batch. Existing marker-and-handle-verified
+  tables remain supported through handle deletion and explicit recreation in
+  one transaction.
+- **IMPORTANT — TCP SYN retransmissions:** normalized TCP metadata now includes
+  sequence and acknowledgment numbers. Each flow retains the first bare-SYN
+  sequence per direction. Identical initiating SYN retransmissions remain in
+  their generation after SYN-ACK, SYN-ACK retransmissions remain in place, a
+  different bare-SYN sequence is incompatible with the active generation, and
+  completed-generation reconnect behavior is preserved in both directions.
+- **IMPORTANT — actual outer IPv4:** capture admission and normalization now
+  require IPv4 to be the Ethernet frame's direct network-layer payload (or the
+  packet itself). Recursive Scapy membership/indexing is not used to admit an
+  IPv4 layer nested inside outer IPv6. Direct transport and DNS requirements
+  remain unchanged for admitted outer IPv4.
+- **IMPORTANT — monotonic event time:** event-time replay performs expiry and
+  processing under one tracker lock. A timestamp older than the current event
+  clock is counted as ignored and cannot change counters, rates, flows,
+  destinations, or DNS context. Timestamp zero uses an explicit `None` check
+  and remains a valid replay `generated_at` value.
+- **IMPORTANT — enforceable destinations:** gateway and all other configured
+  internal-subnet addresses are rejected with an explicit explanation that v1
+  destination policies support only traffic traversing the forward hook.
+- **MINOR — input/failure edges:** interface validation rejects `.`, `..`, `:`,
+  `/`, whitespace, and names longer than 15 characters. Dedicated tests inject
+  `OSError` and timeout failures during the actual apply command rather than
+  only during inspection/check.
+
+### Regression and final local evidence
+
+- **Unit/fixture/local integration:** all 89 tests pass. Eleven permanent tests
+  were added or materially expanded for the second review: the between-check
+  and apply collision, client/remote original-SYN retransmission after SYN-ACK,
+  bidirectional SYN-ACK retransmission, outer IPv6 containing inner IPv4 TCP and
+  UDP, live admission at the same boundary, `100 -> 200 -> 150` replay, stale
+  DNS, timestamp zero, Linux-incompatible interface names, forwarded-only
+  destinations, and apply-stage runner exceptions/timeouts.
+- **Adversarial rerun:** 31 named cases spanning both independent reviews pass
+  separately from the broad suite. The example `check-config` output still
+  reports effective nftables enforcement as enabled.
+- **Static/package:** Ruff check and format verification, Python bytecode
+  compilation, dependency consistency, `git diff --check`, and a clean wheel
+  build all pass. The wheel contains every application module, template, and
+  stylesheet.
+- **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface, or
+  firewall command was run. No Linux/VM acceptance was attempted.
+
+### New or clarified risks
+
+- Explicit `create` and nft batch rollback semantics are exercised by a
+  stateful adversarial runner but still require the documented real-nft Ubuntu
+  acceptance before being called privileged Linux evidence.
+- The conservative monotonic-time rule drops late packets from lifetime
+  accounting as well as time-based state. PCAPs must therefore be ordered when
+  exact packet/byte comparison is required; dropped late packets are reflected
+  in `packets_ignored`.
+- A genuine active-generation reconnect that deliberately reuses the exact
+  initial sequence and five-tuple is indistinguishable from a retransmission
+  without full TCP state/conntrack. The minimal v1 conservatively keeps it in
+  the current generation until completion or timeout.
+- Same-subnet destination controls are intentionally unavailable because that
+  traffic normally bypasses the gateway's forward hook.

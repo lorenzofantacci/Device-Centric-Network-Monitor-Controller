@@ -137,6 +137,9 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
   therefore rejected rather than presented as enforceable.
 - Counters can differ from other tools if capture windows, interfaces, filters,
   loss, or byte definitions differ.
+- Packet event time is monotonic in delivery order. Packets timestamped earlier
+  than an already processed packet are counted as ignored and excluded from
+  state and lifetime accounting; exact replay comparison requires ordered PCAPs.
 - Rate state uses bounded one-second buckets; a rolling-window boundary can
   include up to one additional second. Per-device destination history retains
   only the most recently observed configured number of distinct addresses.

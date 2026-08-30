@@ -34,7 +34,7 @@ It emits only:
 - Ethernet source/destination MAC when present;
 - IPv4 source/destination;
 - TCP/UDP ports where present;
-- TCP flags;
+- TCP flags, sequence number, and acknowledgment number;
 - IPv4 total length;
 - plaintext DNS A answers Scapy can decode.
 

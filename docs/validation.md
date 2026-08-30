@@ -163,6 +163,12 @@ Compare endpoints, directions, and counts with application flows. Application
 flow counts can differ only where the documented timeout/generation definition
 differs; record the exact reason.
 
+Confirm the capture's packet timestamps are non-decreasing before claiming an
+exact replay comparison. The documented monotonic event-time policy ignores a
+packet delivered after a newer timestamp and reports it through
+`packets_ignored`; reorder or recapture rather than silently accepting a count
+discrepancy.
+
 ### 4. Whole-device enforcement
 
 Open the UI through the SSH tunnel. Block Client A, then inspect:
