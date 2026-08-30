@@ -16,7 +16,7 @@ class ConfigurationError(ValueError):
     """Raised when configuration is missing, unsafe, or inconsistent."""
 
 
-_INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
+_INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 _TOP_LEVEL_KEYS = frozenset({"monitor", "web", "storage", "nftables"})
 _MONITOR_KEYS = frozenset(
     {
@@ -101,7 +101,7 @@ class AppConfig:
         monitor_raw = _section(raw, "monitor")
         _reject_unknown_keys(monitor_raw, _MONITOR_KEYS, "[monitor]")
         interface = monitor_raw.get("lan_interface")
-        if not isinstance(interface, str) or not _INTERFACE_RE.fullmatch(interface):
+        if not isinstance(interface, str) or not _valid_interface_name(interface):
             raise ConfigurationError(
                 "monitor.lan_interface must be a valid Linux interface name"
             )
@@ -275,6 +275,10 @@ def _reject_unknown_keys(
         raise ConfigurationError(
             f"unknown configuration key(s) at {location}: {', '.join(unknown)}"
         )
+
+
+def _valid_interface_name(value: str) -> bool:
+    return value not in {".", ".."} and _INTERFACE_RE.fullmatch(value) is not None
 
 
 def load_config(path: str | Path) -> AppConfig:

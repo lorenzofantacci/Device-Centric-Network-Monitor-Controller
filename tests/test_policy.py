@@ -222,12 +222,22 @@ class NftablesControllerTests(unittest.TestCase):
             )
 
     def test_rejects_unsafe_interface_even_when_constructed_directly(self) -> None:
-        with self.assertRaises(PolicyValidationError):
-            NftablesController(
-                binary="/usr/sbin/nft",
-                lan_interface='lan0"; flush ruleset',
-                runner=FakeRunner(),
-            )
+        for interface in (
+            'lan0"; flush ruleset',
+            ".",
+            "..",
+            "lan:1",
+            "lan/1",
+            "lan 1",
+            "a" * 16,
+        ):
+            with self.subTest(interface=interface):
+                with self.assertRaises(PolicyValidationError):
+                    NftablesController(
+                        binary="/usr/sbin/nft",
+                        lan_interface=interface,
+                        runner=FakeRunner(),
+                    )
 
 
 class PolicyManagerTests(unittest.TestCase):
@@ -256,6 +266,12 @@ class PolicyManagerTests(unittest.TestCase):
             policies.set_destination_blocked("10.0.10.11", "224.0.0.1", True)
         with self.assertRaises(PolicyValidationError):
             policies.set_destination_blocked("10.0.10.11", "10.0.10.255", True)
+        for destination in ("10.0.10.1", "10.0.10.12"):
+            with self.subTest(destination=destination):
+                with self.assertRaisesRegex(
+                    PolicyValidationError, "only support forwarded destinations"
+                ):
+                    policies.set_destination_blocked("10.0.10.11", destination, True)
         store.close()
 
     def test_mutation_reconciles_complete_desired_state(self) -> None:
@@ -324,6 +340,41 @@ class PolicyManagerTests(unittest.TestCase):
                 )
                 with self.assertRaises(PolicyApplyError):
                     policies.set_device_blocked("10.0.10.11", True)
+                snapshot = policies.snapshot()
+                self.assertEqual(snapshot.blocked_devices, ("10.0.10.11",))
+                self.assertFalse(snapshot.enforcement_synchronized)
+                self.assertIn(type(failure).__name__, snapshot.enforcement_error or "")
+                store.close()
+
+    def test_runner_oserror_and_timeout_during_apply_are_policy_failures(self) -> None:
+        for failure in (
+            OSError("nft disappeared during apply"),
+            subprocess.TimeoutExpired(["/usr/sbin/nft", "--file", "-"], 10),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+
+                class ApplyRaisingRunner(FakeRunner):
+                    def run(  # type: ignore[no-untyped-def]
+                        self, arguments, *, input_text=None
+                    ):
+                        if arguments == ["/usr/sbin/nft", "--file", "-"]:
+                            self.calls.append((list(arguments), input_text))
+                            raise failure
+                        return super().run(arguments, input_text=input_text)
+
+                store = PolicyStore(":memory:")
+                runner = ApplyRaisingRunner()
+                policies = manager(
+                    store,
+                    NftablesController(
+                        binary="/usr/sbin/nft",
+                        lan_interface="lan0",
+                        runner=runner,
+                    ),
+                )
+                with self.assertRaises(PolicyApplyError):
+                    policies.set_device_blocked("10.0.10.11", True)
+                self.assertEqual(len(runner.calls), 3)
                 snapshot = policies.snapshot()
                 self.assertEqual(snapshot.blocked_devices, ("10.0.10.11",))
                 self.assertFalse(snapshot.enforcement_synchronized)

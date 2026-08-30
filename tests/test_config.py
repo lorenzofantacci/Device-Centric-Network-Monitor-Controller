@@ -105,6 +105,16 @@ enabled = false
         with self.assertRaisesRegex(ConfigurationError, "interface"):
             AppConfig.from_mapping(raw)
 
+    def test_rejects_linux_incompatible_interface_names(self) -> None:
+        for interface in (".", "..", "lan:1", "lan/1", "lan 1", "a" * 16):
+            with self.subTest(interface=interface):
+                raw = {
+                    **VALID,
+                    "monitor": {**VALID["monitor"], "lan_interface": interface},
+                }
+                with self.assertRaisesRegex(ConfigurationError, "interface"):
+                    AppConfig.from_mapping(raw)
+
     def test_rejects_unknown_top_level_section(self) -> None:
         with self.assertRaisesRegex(ConfigurationError, "unknown.*nftable"):
             AppConfig.from_mapping({**VALID, "nftable": {"enabled": False}})

@@ -26,7 +26,8 @@ nftables rules have passed on the documented VM lab. Follow
 - Reports directional packets and IPv4 `ip.len` bytes, rates, endpoints, ports,
   protocol counts, top destinations, and time-bounded plaintext DNS context.
 - Serves a loopback-only network, device, and flow interface.
-- Persists whole-device and exact device/destination IPv4 restrictions.
+- Persists whole-device and exact device/forwarded-destination IPv4
+  restrictions.
 - Reconciles those restrictions into the application-owned `inet dcnmc`
   nftables table, using an explicit ownership marker and kernel handle so a
   same-named unrelated table is preserved.
@@ -131,6 +132,9 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
   application produced a connection.
 - Device identity for enforcement is the configured private IPv4 address. MAC
   addresses are observational.
+- Destination restrictions accept only addresses outside the configured LAN;
+  gateway and same-subnet destinations do not traverse the forward hook and are
+  therefore rejected rather than presented as enforceable.
 - Counters can differ from other tools if capture windows, interfaces, filters,
   loss, or byte definitions differ.
 - Rate state uses bounded one-second buckets; a rolling-window boundary can

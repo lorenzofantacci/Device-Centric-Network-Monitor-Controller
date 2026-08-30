@@ -17,7 +17,7 @@ from typing import Protocol
 NFT_FAMILY = "inet"
 NFT_TABLE = "dcnmc"
 NFT_OWNER_COMMENT = "managed-by-dcnmc-v1"
-_INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
+_INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 
 
 class PolicyError(RuntimeError):
@@ -194,7 +194,7 @@ class NftablesController:
         runner: CommandRunner | None = None,
     ) -> None:
         self.binary = str(binary)
-        if not _INTERFACE_RE.fullmatch(lan_interface):
+        if not _valid_interface_name(lan_interface):
             raise PolicyValidationError("invalid LAN interface name for nftables")
         self.lan_interface = lan_interface
         self.runner = runner or SubprocessCommandRunner()
@@ -496,6 +496,11 @@ class PolicyManager:
 
     def _validate_destination(self, value: str) -> str:
         address = _parse_ipv4(value, "destination")
+        if address in self.internal_network or address in self.gateway_ips:
+            raise PolicyValidationError(
+                "v1 destination policies only support forwarded destinations "
+                "outside the configured internal subnet"
+            )
         if (
             address.is_multicast
             or address.is_unspecified
@@ -521,3 +526,7 @@ def _parse_ipv4(value: str, label: str) -> IPv4Address:
     if not isinstance(address, IPv4Address):
         raise PolicyValidationError(f"{label} must be an exact IPv4 address")
     return address
+
+
+def _valid_interface_name(value: str) -> bool:
+    return value not in {".", ".."} and _INTERFACE_RE.fullmatch(value) is not None

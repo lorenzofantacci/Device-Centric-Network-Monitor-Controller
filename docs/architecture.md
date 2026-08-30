@@ -49,6 +49,9 @@ addresses are excluded.
 Configuration accepts only RFC 1918 subnets and requires at least one usable
 non-gateway client address. Unknown configuration sections and keys are errors;
 `check-config` reports whether nftables enforcement is effectively enabled.
+Configured interface names are limited to 1–15 letters, digits, underscores,
+dots, or hyphens; `.`, `..`, aliases containing `:`, path separators, and
+whitespace are rejected.
 
 - Client source, non-client destination: upload.
 - Non-client source, client destination: download.
@@ -160,7 +163,13 @@ authentication layer; remote access uses an SSH tunnel.
 SQLite stores desired policy only:
 
 - blocked client IPv4 addresses;
-- blocked `(client IPv4, exact destination IPv4)` pairs.
+- blocked `(client IPv4, exact forwarded destination IPv4)` pairs outside the
+  configured internal subnet.
+
+The v1 controller acts only in the nftables `forward` hook. Gateway addresses
+and other addresses inside the configured LAN are rejected as destination
+policies because gateway-local or same-L2 traffic does not reliably traverse
+that hook. Accepting such a row would misrepresent it as enforceable.
 
 On startup and each mutation, the controller:
 
