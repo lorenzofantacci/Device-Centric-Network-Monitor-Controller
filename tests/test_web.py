@@ -1,6 +1,6 @@
-from ipaddress import IPv4Address, IPv4Network
 import time
 import unittest
+from ipaddress import IPv4Address, IPv4Network
 
 from gateway_monitor.packet import NormalizedPacket
 from gateway_monitor.policy import PolicyManager, PolicyStore

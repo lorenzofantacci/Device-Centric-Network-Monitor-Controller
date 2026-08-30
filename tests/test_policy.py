@@ -1,23 +1,25 @@
-from ipaddress import IPv4Address, IPv4Network
 import json
+import unittest
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from gateway_monitor.policy import (
     CommandResult,
     EnforcementUnavailable,
     NftablesController,
     NftablesError,
-    PolicyManager,
     PolicyApplyError,
+    PolicyManager,
     PolicyStore,
     PolicyValidationError,
 )
 
 
 class FakeRunner:
-    def __init__(self, *, table_exists: bool = False, failure_at: int | None = None) -> None:
+    def __init__(
+        self, *, table_exists: bool = False, failure_at: int | None = None
+    ) -> None:
         self.table_exists = table_exists
         self.failure_at = failure_at
         self.calls: list[tuple[list[str], str | None]] = []
@@ -82,6 +84,7 @@ class NftablesControllerTests(unittest.TestCase):
         self.assertIn("delete table inet dcnmc", ruleset)
         self.assertIn('iifname "lan0"', ruleset)
         self.assertIn("10.0.10.11 . 198.51.100.10", ruleset)
+        self.assertIn("ip daddr . ip saddr @blocked_device_destinations", ruleset)
         self.assertNotIn("flush ruleset", ruleset)
         self.assertEqual(runner.calls[1][1], runner.calls[2][1])
 
@@ -98,6 +101,17 @@ class NftablesControllerTests(unittest.TestCase):
         class InvalidRunner(FakeRunner):
             def run(self, arguments, *, input_text=None):  # type: ignore[no-untyped-def]
                 return CommandResult(0, stdout="not json")
+
+        controller = NftablesController(
+            binary="/usr/sbin/nft", lan_interface="lan0", runner=InvalidRunner()
+        )
+        with self.assertRaisesRegex(NftablesError, "invalid JSON"):
+            controller.reconcile([], [])
+
+    def test_rejects_wrong_list_json_shape(self) -> None:
+        class InvalidRunner(FakeRunner):
+            def run(self, arguments, *, input_text=None):  # type: ignore[no-untyped-def]
+                return CommandResult(0, stdout='{"nftables": {}}')
 
         controller = NftablesController(
             binary="/usr/sbin/nft", lan_interface="lan0", runner=InvalidRunner()
@@ -139,7 +153,9 @@ class PolicyManagerTests(unittest.TestCase):
         runner = FakeRunner()
         policies = manager(
             store,
-            NftablesController(binary="/usr/sbin/nft", lan_interface="lan0", runner=runner),
+            NftablesController(
+                binary="/usr/sbin/nft", lan_interface="lan0", runner=runner
+            ),
         )
         with self.assertRaises(PolicyValidationError):
             policies.set_device_blocked("10.0.11.2", True)
@@ -154,7 +170,9 @@ class PolicyManagerTests(unittest.TestCase):
         runner = FakeRunner()
         policies = manager(
             store,
-            NftablesController(binary="/usr/sbin/nft", lan_interface="lan0", runner=runner),
+            NftablesController(
+                binary="/usr/sbin/nft", lan_interface="lan0", runner=runner
+            ),
         )
         policies.set_device_blocked("10.0.10.11", True)
         policies.set_destination_blocked("10.0.10.12", "198.51.100.20", True)
@@ -181,6 +199,21 @@ class PolicyManagerTests(unittest.TestCase):
             policies.set_device_blocked("10.0.10.11", True)
         self.assertTrue(raised.exception.desired_state_persisted)
         self.assertEqual(store.blocked_devices(), ("10.0.10.11",))
+        store.close()
+
+    def test_reconcile_revalidates_tampered_persisted_device(self) -> None:
+        store = PolicyStore(":memory:")
+        store.set_device_blocked("203.0.113.5", True)
+        runner = FakeRunner()
+        policies = manager(
+            store,
+            NftablesController(
+                binary="/usr/sbin/nft", lan_interface="lan0", runner=runner
+            ),
+        )
+        with self.assertRaises(PolicyValidationError):
+            policies.reconcile()
+        self.assertEqual(runner.calls, [])
         store.close()
 
 

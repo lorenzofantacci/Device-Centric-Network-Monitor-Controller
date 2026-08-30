@@ -1,6 +1,6 @@
+import unittest
 from dataclasses import replace
 from ipaddress import IPv4Address, IPv4Network
-import unittest
 
 from gateway_monitor.config import MonitorConfig
 from gateway_monitor.packet import DnsAnswer, NormalizedPacket
@@ -18,6 +18,7 @@ def monitor_config(**overrides: object) -> MonitorConfig:
         "rate_window_seconds": 5.0,
         "dns_context_seconds": 60.0,
         "recent_flow_limit": 10,
+        "destination_limit": 10,
     }
     values.update(overrides)
     return MonitorConfig(**values)  # type: ignore[arg-type]
@@ -55,9 +56,7 @@ def packet(
 class AttributionTests(unittest.TestCase):
     def test_orients_both_directions_around_device(self) -> None:
         config = monitor_config()
-        outbound = attribute_packet(
-            packet(1, "10.0.10.11", "198.51.100.10"), config
-        )
+        outbound = attribute_packet(packet(1, "10.0.10.11", "198.51.100.10"), config)
         inbound = attribute_packet(
             packet(
                 2,
@@ -92,6 +91,15 @@ class AttributionTests(unittest.TestCase):
         )
         assert result is not None
         self.assertEqual(result.device_ip, "10.0.10.11")
+
+    def test_does_not_treat_network_or_broadcast_as_a_device(self) -> None:
+        config = monitor_config()
+        self.assertIsNone(
+            attribute_packet(packet(1, "198.51.100.10", "10.0.10.0"), config)
+        )
+        self.assertIsNone(
+            attribute_packet(packet(1, "198.51.100.10", "10.0.10.255"), config)
+        )
 
 
 class TrackerTests(unittest.TestCase):
@@ -165,6 +173,37 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(device.active_flow_count, 0)
         self.assertEqual(device.recent_flows[0].status, "closed")
 
+    def test_final_ack_stays_with_just_closed_tcp_flow(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10", flags=0x02))
+        tracker.process(
+            packet(
+                2,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x12,
+            )
+        )
+        tracker.process(packet(3, "10.0.10.11", "198.51.100.10", flags=0x11))
+        tracker.process(
+            packet(
+                4,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x11,
+            )
+        )
+        tracker.process(packet(5, "10.0.10.11", "198.51.100.10", flags=0x10))
+        device = tracker.device_snapshot("10.0.10.11", now=5)
+        assert device is not None
+        self.assertEqual(device.active_flow_count, 0)
+        self.assertEqual(device.recent_flows[0].status, "closed")
+        self.assertEqual(device.recent_flows[0].upload_packets, 3)
+
     def test_tcp_reset_closes_immediately(self) -> None:
         tracker = TrafficTracker(monitor_config())
         tracker.process(packet(1, "10.0.10.11", "198.51.100.10"))
@@ -183,7 +222,9 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(device.active_flow_count, 0)
         self.assertEqual(device.recent_flows[0].status, "reset")
 
-    def test_new_syn_replaces_prior_completed_generation_but_retry_does_not(self) -> None:
+    def test_new_syn_replaces_prior_completed_generation_but_retry_does_not(
+        self,
+    ) -> None:
         tracker = TrafficTracker(monitor_config())
         tracker.process(packet(1, "10.0.10.11", "198.51.100.10", flags=0x02))
         tracker.process(packet(2, "10.0.10.11", "198.51.100.10", flags=0x02))
@@ -244,6 +285,25 @@ class TrackerTests(unittest.TestCase):
         device = tracker.device_snapshot("10.0.10.11", now=105)
         assert device is not None
         self.assertEqual(device.upload_bytes_per_second, 10)
+
+    def test_rate_memory_is_bounded_by_time_buckets(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        for _ in range(10_000):
+            tracker.process(packet(100.5, "10.0.10.11", "198.51.100.10"))
+        state = tracker._devices["10.0.10.11"]
+        self.assertEqual(len(state.rate_buckets), 1)
+
+    def test_destination_history_evicts_oldest_at_limit(self) -> None:
+        tracker = TrafficTracker(monitor_config(destination_limit=2))
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.1"))
+        tracker.process(packet(2, "10.0.10.11", "198.51.100.2"))
+        tracker.process(packet(3, "10.0.10.11", "198.51.100.3"))
+        device = tracker.device_snapshot("10.0.10.11", now=3)
+        assert device is not None
+        self.assertEqual(
+            {destination.address for destination in device.destinations},
+            {"198.51.100.2", "198.51.100.3"},
+        )
 
     def test_dns_context_is_labeled_and_expires(self) -> None:
         tracker = TrafficTracker(monitor_config())

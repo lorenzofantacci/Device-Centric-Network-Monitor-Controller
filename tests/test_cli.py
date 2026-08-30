@@ -1,16 +1,18 @@
+import json
+import unittest
 from contextlib import redirect_stdout
 from io import StringIO
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
 from scapy.utils import wrpcap
 
-from gateway_monitor.cli import main
-
+from gateway_monitor.cli import _live_capture_failure, main
+from gateway_monitor.service import MonitorService
+from gateway_monitor.tracker import TrafficTracker
+from tests.test_tracker import monitor_config
 
 CONFIG = """
 [monitor]
@@ -22,6 +24,11 @@ database_path = "state.db"
 [nftables]
 enabled = false
 """
+
+
+class FailingSource:
+    def run(self, handler, stop_event):  # type: ignore[no-untyped-def]
+        raise OSError("capture unavailable")
 
 
 class CliTests(unittest.TestCase):
@@ -55,9 +62,7 @@ class CliTests(unittest.TestCase):
             wrpcap(str(pcap), [outbound, inbound])
             output = StringIO()
             with redirect_stdout(output):
-                result = main(
-                    ["replay", "--config", str(config), "--pcap", str(pcap)]
-                )
+                result = main(["replay", "--config", str(config), "--pcap", str(pcap)])
         self.assertEqual(result, 0)
         document = json.loads(output.getvalue())
         self.assertEqual(document["validation_kind"], "fixture/PCAP replay")
@@ -67,7 +72,14 @@ class CliTests(unittest.TestCase):
         self.assertEqual(device["active_flows"][0]["upload_packets"], 1)
         self.assertEqual(device["active_flows"][0]["download_packets"], 1)
 
+    def test_live_capture_failure_becomes_process_failure(self) -> None:
+        service = MonitorService(
+            FailingSource(), TrafficTracker(monitor_config()), run_expiry=False
+        )
+        service.start()
+        self.assertTrue(service.wait(2))
+        self.assertIn("capture unavailable", _live_capture_failure(service) or "")
+
 
 if __name__ == "__main__":
     unittest.main()
-

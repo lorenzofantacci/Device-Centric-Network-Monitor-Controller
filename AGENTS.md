@@ -59,4 +59,3 @@ network monitor/controller described in `IMPLEMENTATION_PLAN.md`.
 - Remaining Linux/VM claims are listed with exact acceptance commands.
 - Documentation states verified behavior and limitations without aspirational
   claims.
-

@@ -1,9 +1,8 @@
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from gateway_monitor.config import AppConfig, ConfigurationError, load_config
-
 
 VALID = {
     "monitor": {
@@ -22,6 +21,7 @@ class ConfigTests(unittest.TestCase):
         config = AppConfig.from_mapping(VALID)
         self.assertEqual(str(config.monitor.internal_network), "10.0.10.0/24")
         self.assertEqual(config.monitor.tcp_idle_timeout_seconds, 300)
+        self.assertEqual(config.monitor.destination_limit, 1000)
         self.assertFalse(config.nftables.enabled)
 
     def test_loads_toml(self) -> None:
@@ -53,6 +53,26 @@ enabled = false
         with self.assertRaisesRegex(ConfigurationError, "outside"):
             AppConfig.from_mapping(raw)
 
+    def test_rejects_network_without_client_capacity(self) -> None:
+        raw = {
+            **VALID,
+            "monitor": {
+                **VALID["monitor"],
+                "internal_network": "10.0.10.0/31",
+                "gateway_ips": ["10.0.10.0"],
+            },
+        }
+        with self.assertRaisesRegex(ConfigurationError, "usable client"):
+            AppConfig.from_mapping(raw)
+
+    def test_rejects_gateway_broadcast_address(self) -> None:
+        raw = {
+            **VALID,
+            "monitor": {**VALID["monitor"], "gateway_ips": ["10.0.10.255"]},
+        }
+        with self.assertRaisesRegex(ConfigurationError, "usable host"):
+            AppConfig.from_mapping(raw)
+
     def test_rejects_unsafe_interface_name(self) -> None:
         raw = {
             **VALID,
@@ -64,4 +84,3 @@ enabled = false
 
 if __name__ == "__main__":
     unittest.main()
-

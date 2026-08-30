@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+import time
 from collections import Counter, deque
 from dataclasses import asdict, dataclass, field
 from ipaddress import IPv4Address, ip_address
 from threading import RLock
-import time
 from typing import Any, Literal
 
 from .config import MonitorConfig
 from .packet import NormalizedPacket
-
 
 Direction = Literal["upload", "download"]
 
@@ -89,6 +88,13 @@ class DnsState:
 
 
 @dataclass(slots=True)
+class RateBucket:
+    last_timestamp: float
+    upload_bytes: int = 0
+    download_bytes: int = 0
+
+
+@dataclass(slots=True)
 class DeviceState:
     ip: str
     first_seen: float
@@ -101,7 +107,7 @@ class DeviceState:
     protocol_packets: Counter[str] = field(default_factory=Counter)
     destinations: dict[str, DestinationState] = field(default_factory=dict)
     dns_by_address: dict[str, DnsState] = field(default_factory=dict)
-    rate_events: deque[tuple[float, Direction, int]] = field(default_factory=deque)
+    rate_buckets: dict[int, RateBucket] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,8 +201,13 @@ def attribute_packet(
     if not isinstance(src, IPv4Address) or not isinstance(dst, IPv4Address):
         return None
 
-    src_is_client = src in config.internal_network and src not in config.gateway_ips
-    dst_is_client = dst in config.internal_network and dst not in config.gateway_ips
+    excluded = {
+        config.internal_network.network_address,
+        config.internal_network.broadcast_address,
+        *config.gateway_ips,
+    }
+    src_is_client = src in config.internal_network and src not in excluded
+    dst_is_client = dst in config.internal_network and dst not in excluded
     if src_is_client == dst_is_client:
         return None
 
@@ -270,7 +281,10 @@ class TrafficTracker:
         with self._lock:
             for key, flow in self._active_flows.items():
                 idle = max(0.0, timestamp - flow.last_seen)
-                if key.protocol == "UDP" and idle >= self.config.udp_idle_timeout_seconds:
+                if (
+                    key.protocol == "UDP"
+                    and idle >= self.config.udp_idle_timeout_seconds
+                ):
                     expired.append((key, "expired"))
                 elif key.protocol == "TCP":
                     timeout = (
@@ -343,11 +357,25 @@ class TrafficTracker:
             device.download_packets += 1
             device.download_bytes += packet.ip_bytes
         device.protocol_packets[packet.protocol] += 1
-        device.rate_events.append((packet.timestamp, attributed.direction, packet.ip_bytes))
-
-        destination = device.destinations.setdefault(
-            attributed.remote_ip, DestinationState()
+        bucket = device.rate_buckets.setdefault(
+            int(packet.timestamp), RateBucket(last_timestamp=packet.timestamp)
         )
+        bucket.last_timestamp = max(bucket.last_timestamp, packet.timestamp)
+        if attributed.direction == "upload":
+            bucket.upload_bytes += packet.ip_bytes
+        else:
+            bucket.download_bytes += packet.ip_bytes
+
+        destination = device.destinations.get(attributed.remote_ip)
+        if destination is None:
+            if len(device.destinations) >= self.config.destination_limit:
+                oldest = min(
+                    device.destinations,
+                    key=lambda address: device.destinations[address].last_seen,
+                )
+                del device.destinations[oldest]
+            destination = DestinationState()
+            device.destinations[attributed.remote_ip] = destination
         destination.packets += 1
         destination.ip_bytes += packet.ip_bytes
         destination.last_seen = max(destination.last_seen, packet.timestamp)
@@ -359,7 +387,17 @@ class TrafficTracker:
             except ValueError:
                 continue
             if isinstance(address, IPv4Address):
-                device.dns_by_address[str(address)] = DnsState(
+                normalized = str(address)
+                if (
+                    normalized not in device.dns_by_address
+                    and len(device.dns_by_address) >= self.config.destination_limit
+                ):
+                    oldest = min(
+                        device.dns_by_address,
+                        key=lambda item: device.dns_by_address[item].last_seen,
+                    )
+                    del device.dns_by_address[oldest]
+                device.dns_by_address[normalized] = DnsState(
                     name=answer.name, last_seen=attributed.packet.timestamp
                 )
 
@@ -388,15 +426,24 @@ class TrafficTracker:
         # A fresh client SYN starts a new generation once the prior generation
         # progressed beyond an unanswered SYN. Repeated unanswered SYNs remain
         # in one flow so retransmission does not inflate connection counts.
-        if flow is not None and new_tcp_syn and (
-            flow.syn_from_remote
-            or not flow.syn_from_device
-            or flow.fin_from_device
-            or flow.fin_from_remote
-            or flow.reset_seen
+        if (
+            flow is not None
+            and new_tcp_syn
+            and (
+                flow.syn_from_remote
+                or not flow.syn_from_device
+                or flow.fin_from_device
+                or flow.fin_from_remote
+                or flow.reset_seen
+            )
         ):
             self._finalize(key, "replaced")
             flow = None
+        if flow is None and packet.protocol == "TCP" and not new_tcp_syn:
+            completed = self._recent_completed_flow(key, packet.timestamp)
+            if completed is not None:
+                self._count_flow_packet(completed, attributed)
+                return
         if flow is None:
             flow = FlowState(
                 flow_id=self._next_flow_id,
@@ -407,13 +454,7 @@ class TrafficTracker:
             self._next_flow_id += 1
             self._active_flows[key] = flow
 
-        flow.last_seen = max(flow.last_seen, packet.timestamp)
-        if attributed.direction == "upload":
-            flow.upload_packets += 1
-            flow.upload_bytes += packet.ip_bytes
-        else:
-            flow.download_packets += 1
-            flow.download_bytes += packet.ip_bytes
+        self._count_flow_packet(flow, attributed)
 
         if packet.protocol == "TCP":
             if packet.tcp_flags & TCP_SYN:
@@ -432,6 +473,29 @@ class TrafficTracker:
             elif flow.fin_from_device and flow.fin_from_remote:
                 self._finalize(key, "closed")
 
+    def _count_flow_packet(self, flow: FlowState, attributed: AttributedPacket) -> None:
+        packet = attributed.packet
+        flow.last_seen = max(flow.last_seen, packet.timestamp)
+        if attributed.direction == "upload":
+            flow.upload_packets += 1
+            flow.upload_bytes += packet.ip_bytes
+        else:
+            flow.download_packets += 1
+            flow.download_bytes += packet.ip_bytes
+
+    def _recent_completed_flow(
+        self, key: FlowKey, packet_timestamp: float
+    ) -> FlowState | None:
+        for flow in self._recent_flows:
+            if (
+                flow.key == key
+                and flow.completion in {"closed", "reset"}
+                and max(0.0, packet_timestamp - flow.last_seen)
+                <= self.config.tcp_closing_timeout_seconds
+            ):
+                return flow
+        return None
+
     def _finalize(self, key: FlowKey, completion: str) -> None:
         flow = self._active_flows.pop(key, None)
         if flow is None:
@@ -443,10 +507,10 @@ class TrafficTracker:
         self._prune_rate_events(device, now)
         self._prune_dns(device, now)
         upload_window_bytes = sum(
-            size for _, direction, size in device.rate_events if direction == "upload"
+            bucket.upload_bytes for bucket in device.rate_buckets.values()
         )
         download_window_bytes = sum(
-            size for _, direction, size in device.rate_events if direction == "download"
+            bucket.download_bytes for bucket in device.rate_buckets.values()
         )
         active = [
             self._flow_snapshot(flow, device, now, active=True)
@@ -524,8 +588,13 @@ class TrafficTracker:
 
     def _prune_rate_events(self, device: DeviceState, now: float) -> None:
         cutoff = now - self.config.rate_window_seconds
-        while device.rate_events and device.rate_events[0][0] <= cutoff:
-            device.rate_events.popleft()
+        expired = [
+            second
+            for second, bucket in device.rate_buckets.items()
+            if bucket.last_timestamp <= cutoff
+        ]
+        for second in expired:
+            del device.rate_buckets[second]
 
     def _prune_dns(self, device: DeviceState, now: float) -> None:
         expired = [

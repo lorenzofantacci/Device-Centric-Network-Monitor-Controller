@@ -17,7 +17,9 @@ and no longer carry the client's private source address.
 `LivePacketSource` and `PcapFileSource` both deliver Scapy packets to the same
 normalizer. The live source uses one-second bounded capture polls so shutdown
 does not wait indefinitely for another packet. Replay preserves file order and
-can optionally preserve relative timing.
+can optionally preserve relative timing. Live expiry uses wall time; replay
+expires prior flows against each packet's recorded timestamp so historical
+PCAP results do not depend on when the file is replayed.
 
 The normalizer emits only:
 
@@ -83,7 +85,9 @@ The tracker observes, but does not fully validate, the TCP state machine:
 An outbound SYN retransmission remains in the same unestablished flow. A new SYN
 after the prior flow progressed replaces that generation. Idle TCP flows expire
 after `tcp_idle_timeout_seconds`; a one-sided FIN uses the shorter closing
-timeout.
+timeout. A final ACK or other late packet arriving shortly after both FINs (or
+an RST) is counted into that completed flow rather than creating a false new
+flow; a fresh client SYN always starts the next generation.
 
 These states describe flags seen by this capture, not authoritative kernel
 conntrack state. Sequence validation and stream reassembly are out of scope.
@@ -100,6 +104,13 @@ IPv4 fragments are not reassembled. A fragment without transport ports updates
 device counters as `OTHER` but cannot join a TCP/UDP flow. Recently completed or
 expired flows are bounded by `recent_flow_limit`; active flows remain until
 completion or timeout. Restart clears all observations.
+
+Rate memory is bounded by one bucket per device per observed second within the
+configured window. This makes the reported rolling rate a one-second-granularity
+estimate: the boundary can retain up to one extra second. Distinct destination
+history is bounded by `destination_limit` per device and evicts the least
+recently observed address when full. Lifetime directional counters remain exact
+for every normalized packet processed since startup.
 
 ## DNS context
 
@@ -137,9 +148,8 @@ one nftables transaction. The chain hooks `forward` at priority `-10` and drops:
 
 - LAN-source packets from blocked devices;
 - LAN-destination packets to blocked devices;
-- LAN-source device/destination pairs in the pair set.
+- both directions of LAN device/destination pairs in the pair set.
 
 Its policy is `accept`; baseline routing/NAT remains separately owned by the
 gateway configuration. A failed apply leaves desired SQLite state intact so a
 later startup can reconcile it, and the UI reports that enforcement failed.
-

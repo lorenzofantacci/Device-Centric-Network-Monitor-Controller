@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv4Network, ip_address
 import json
-from pathlib import Path
 import re
 import sqlite3
 import subprocess
-from threading import RLock
 import time
-from typing import Protocol, Sequence
-
+from collections.abc import Sequence
+from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv4Network, ip_address
+from pathlib import Path
+from threading import RLock
+from typing import Protocol
 
 NFT_FAMILY = "inet"
 NFT_TABLE = "dcnmc"
@@ -51,12 +51,16 @@ class CommandResult:
 
 
 class CommandRunner(Protocol):
-    def run(self, arguments: Sequence[str], *, input_text: str | None = None) -> CommandResult:
+    def run(
+        self, arguments: Sequence[str], *, input_text: str | None = None
+    ) -> CommandResult:
         """Run one fixed argument vector without a shell."""
 
 
 class SubprocessCommandRunner:
-    def run(self, arguments: Sequence[str], *, input_text: str | None = None) -> CommandResult:
+    def run(
+        self, arguments: Sequence[str], *, input_text: str | None = None
+    ) -> CommandResult:
         completed = subprocess.run(
             list(arguments),
             input=input_text,
@@ -205,21 +209,31 @@ class NftablesController:
             [self.binary, "--check", "--file", "-"], input_text=ruleset
         )
         if check.returncode != 0:
-            raise NftablesError(f"nftables rejected generated policy: {check.stderr.strip()}")
+            raise NftablesError(
+                f"nftables rejected generated policy: {check.stderr.strip()}"
+            )
         apply = self.runner.run([self.binary, "--file", "-"], input_text=ruleset)
         if apply.returncode != 0:
-            raise NftablesError(f"nftables policy application failed: {apply.stderr.strip()}")
+            raise NftablesError(
+                f"nftables policy application failed: {apply.stderr.strip()}"
+            )
         return ruleset
 
     def _table_exists(self) -> bool:
         result = self.runner.run([self.binary, "--json", "list", "tables"])
         if result.returncode != 0:
-            raise NftablesError(f"cannot inspect nftables tables: {result.stderr.strip()}")
+            raise NftablesError(
+                f"cannot inspect nftables tables: {result.stderr.strip()}"
+            )
         try:
             document = json.loads(result.stdout)
             entries = document["nftables"]
         except (json.JSONDecodeError, KeyError, TypeError) as exc:
-            raise NftablesError("nft returned invalid JSON while listing tables") from exc
+            raise NftablesError(
+                "nft returned invalid JSON while listing tables"
+            ) from exc
+        if not isinstance(entries, list):
+            raise NftablesError("nft returned invalid JSON while listing tables")
         return any(
             isinstance(entry, dict)
             and isinstance(entry.get("table"), dict)
@@ -267,8 +281,7 @@ class NftablesController:
         )
         if safe_destinations:
             pairs = ", ".join(
-                f"{device} . {destination}"
-                for device, destination in safe_destinations
+                f"{device} . {destination}" for device, destination in safe_destinations
             )
             lines.append(f"        elements = {{ {pairs} }}")
         interface = self.lan_interface
@@ -287,8 +300,13 @@ class NftablesController:
                 ),
                 (
                     f'        iifname "{interface}" ip saddr . ip daddr '
-                    '@blocked_device_destinations counter drop '
-                    'comment "dcnmc blocked device destination"'
+                    "@blocked_device_destinations counter drop "
+                    'comment "dcnmc blocked device destination outbound"'
+                ),
+                (
+                    f'        oifname "{interface}" ip daddr . ip saddr '
+                    "@blocked_device_destinations counter drop "
+                    'comment "dcnmc blocked device destination inbound"'
                 ),
                 "    }",
                 "}",
@@ -311,35 +329,39 @@ class PolicyManager:
         self.internal_network = internal_network
         self.gateway_ips = gateway_ips
         self.controller = controller
+        self._lock = RLock()
 
     def snapshot(self) -> PolicySnapshot:
-        return PolicySnapshot(
-            blocked_devices=self.store.blocked_devices(),
-            blocked_destinations=self.store.blocked_destinations(),
-            enforcement_available=self.controller is not None,
-        )
+        with self._lock:
+            return PolicySnapshot(
+                blocked_devices=self.store.blocked_devices(),
+                blocked_destinations=self.store.blocked_destinations(),
+                enforcement_available=self.controller is not None,
+            )
 
     def reconcile(self) -> None:
-        if self.controller is None:
-            return
-        self.controller.reconcile(
-            self.store.blocked_devices(), self.store.blocked_destinations()
-        )
+        with self._lock:
+            if self.controller is None:
+                return
+            devices, destinations = self._validated_desired_state()
+            self.controller.reconcile(devices, destinations)
 
     def set_device_blocked(self, device_ip: str, blocked: bool) -> None:
-        self._require_enforcement()
-        normalized = self._validate_device(device_ip)
-        self.store.set_device_blocked(normalized, blocked)
-        self._reconcile_persisted()
+        with self._lock:
+            self._require_enforcement()
+            normalized = self._validate_device(device_ip)
+            self.store.set_device_blocked(normalized, blocked)
+            self._reconcile_persisted()
 
     def set_destination_blocked(
         self, device_ip: str, destination_ip: str, blocked: bool
     ) -> None:
-        self._require_enforcement()
-        device = self._validate_device(device_ip)
-        destination = self._validate_destination(destination_ip)
-        self.store.set_destination_blocked(device, destination, blocked)
-        self._reconcile_persisted()
+        with self._lock:
+            self._require_enforcement()
+            device = self._validate_device(device_ip)
+            destination = self._validate_destination(destination_ip)
+            self.store.set_destination_blocked(device, destination, blocked)
+            self._reconcile_persisted()
 
     def _require_enforcement(self) -> None:
         if self.controller is None:
@@ -350,10 +372,25 @@ class PolicyManager:
     def _reconcile_persisted(self) -> None:
         try:
             self.reconcile()
-        except NftablesError as exc:
+        except (NftablesError, PolicyValidationError) as exc:
             raise PolicyApplyError(
                 f"desired policy was saved but nftables reconciliation failed: {exc}"
             ) from exc
+
+    def _validated_desired_state(
+        self,
+    ) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
+        devices = tuple(
+            self._validate_device(device) for device in self.store.blocked_devices()
+        )
+        destinations = tuple(
+            (
+                self._validate_device(device),
+                self._validate_destination(destination),
+            )
+            for device, destination in self.store.blocked_destinations()
+        )
+        return devices, destinations
 
     def _validate_device(self, value: str) -> str:
         address = _parse_ipv4(value, "device")
@@ -371,9 +408,13 @@ class PolicyManager:
     def _validate_destination(self, value: str) -> str:
         address = _parse_ipv4(value, "destination")
         if address.is_multicast or address.is_unspecified or address.is_loopback:
-            raise PolicyValidationError("destination must be an exact unicast IPv4 address")
+            raise PolicyValidationError(
+                "destination must be an exact unicast IPv4 address"
+            )
         if address == IPv4Address("255.255.255.255"):
-            raise PolicyValidationError("destination must be an exact unicast IPv4 address")
+            raise PolicyValidationError(
+                "destination must be an exact unicast IPv4 address"
+            )
         return str(address)
 
 

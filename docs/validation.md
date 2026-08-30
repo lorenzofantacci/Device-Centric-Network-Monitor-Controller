@@ -25,7 +25,9 @@ section below.
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e .
+python -m pip install -e ".[dev]"
+ruff check src tests tools
+ruff format --check src tests tools
 python -m unittest discover -s tests -v
 python -m compileall -q src tests tools
 dcnmc check-config --config config.example.toml
@@ -222,4 +224,3 @@ Record in `AGENT_LOG.md` or a release validation note:
 
 Only after every acceptance item passes should the README status change from
 “privileged Linux-gateway validation pending” to “validated.”
-

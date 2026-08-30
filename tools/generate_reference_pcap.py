@@ -12,7 +12,6 @@ from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 from scapy.utils import wrpcap
 
-
 GATEWAY_MAC = "02:00:00:00:00:01"
 CLIENT_A_MAC = "02:00:00:00:00:11"
 CLIENT_B_MAC = "02:00:00:00:00:12"
@@ -128,4 +127,3 @@ target = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "reference
 target.parent.mkdir(parents=True, exist_ok=True)
 wrpcap(str(target), packets)
 print(f"wrote {len(packets)} packets to {target}")
-

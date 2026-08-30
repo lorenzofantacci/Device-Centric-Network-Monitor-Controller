@@ -36,4 +36,3 @@ input { min-width:220px; padding:.55rem; border:1px solid var(--line); border-ra
 .details div { padding:1rem; border:1px solid var(--line); border-radius:6px; }.details dt { color:var(--muted); }.details dd { margin:.2rem 0 0; font-weight:700; }
 .endpoint { font-size:1.2rem; }.note,.empty { color:var(--muted); }
 @media(max-width:600px){ header,.title-row,.section-title{align-items:flex-start;flex-direction:column}.scope{display:none} }
-

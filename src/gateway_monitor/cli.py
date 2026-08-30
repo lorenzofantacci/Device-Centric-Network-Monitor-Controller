@@ -5,11 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from pathlib import Path
 import signal
 import sys
 import time
-from typing import Sequence
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from werkzeug.serving import make_server
 
@@ -19,7 +19,6 @@ from .policy import NftablesController, PolicyError, PolicyManager, PolicyStore
 from .service import MonitorService
 from .tracker import TrafficTracker
 from .web import create_app
-
 
 LOG = logging.getLogger("dcnmc")
 
@@ -33,7 +32,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
 
-    check = subcommands.add_parser("check-config", help="validate TOML without side effects")
+    check = subcommands.add_parser(
+        "check-config", help="validate TOML without side effects"
+    )
     check.add_argument("--config", required=True, type=Path)
 
     replay = subcommands.add_parser(
@@ -67,7 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "check-config":
             print(
                 f"valid: LAN {config.monitor.lan_interface}, "
-                f"network {config.monitor.internal_network}, web {config.web.host}:{config.web.port}"
+                f"network {config.monitor.internal_network}, "
+                f"web {config.web.host}:{config.web.port}"
             )
             return 0
         if arguments.command == "replay":
@@ -82,10 +84,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     raise AssertionError(f"unhandled command {arguments.command}")
 
 
-def _load_replay(config: AppConfig, pcap: Path) -> tuple[TrafficTracker, MonitorService]:
+def _load_replay(
+    config: AppConfig, pcap: Path
+) -> tuple[TrafficTracker, MonitorService]:
     tracker = TrafficTracker(config.monitor)
     service = MonitorService(
-        PcapFileSource(pcap), tracker, run_expiry=False
+        PcapFileSource(pcap),
+        tracker,
+        run_expiry=False,
+        event_time_expiry=True,
     )
     service.start()
     if not service.wait(timeout=60):
@@ -159,23 +166,50 @@ def _run_live(config: AppConfig) -> int:
         app = create_app(
             tracker, policies, status_provider=lambda: service.status().as_dict()
         )
-        return _serve(app, config)
+        return _serve(
+            app,
+            config,
+            fatal_provider=lambda: _live_capture_failure(service),
+        )
     finally:
         if service is not None:
             service.stop()
         store.close()
 
 
-def _serve(app, config: AppConfig) -> int:  # type: ignore[no-untyped-def]
+def _live_capture_failure(service: MonitorService) -> str | None:
+    status = service.status()
+    if status.fatal_error:
+        return status.fatal_error
+    if status.capture_completed:
+        return "live capture ended unexpectedly"
+    return None
+
+
+def _serve(  # type: ignore[no-untyped-def]
+    app,
+    config: AppConfig,
+    *,
+    fatal_provider: Callable[[], str | None] | None = None,
+) -> int:
     server = make_server(config.web.host, config.web.port, app, threaded=True)
-    LOG.info("web interface listening on http://%s:%d", config.web.host, config.web.port)
+    server.timeout = 1.0
+    LOG.info(
+        "web interface listening on http://%s:%d", config.web.host, config.web.port
+    )
 
     def terminate(_signum, _frame):  # type: ignore[no-untyped-def]
         raise KeyboardInterrupt
 
     previous_term = signal.signal(signal.SIGTERM, terminate)
     try:
-        server.serve_forever()
+        while True:
+            if fatal_provider is not None:
+                fatal_error = fatal_provider()
+                if fatal_error is not None:
+                    LOG.error("capture failed: %s", fatal_error)
+                    return 1
+            server.handle_request()
     except KeyboardInterrupt:
         LOG.info("shutdown requested")
     finally:

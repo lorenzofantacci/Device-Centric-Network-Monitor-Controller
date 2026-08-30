@@ -1,10 +1,9 @@
-from hashlib import sha256
-from pathlib import Path
 import re
 import unittest
+from hashlib import sha256
+from pathlib import Path
 
 from gateway_monitor.config import load_config
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,4 +50,3 @@ class ArtifactTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

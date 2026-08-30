@@ -1,12 +1,11 @@
+import unittest
 from pathlib import Path
 from threading import Event
-import unittest
 
 from gateway_monitor.capture import PcapFileSource
 from gateway_monitor.packet import normalize_packet
 from gateway_monitor.tracker import TrafficTracker
 from tests.test_tracker import monitor_config
-
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reference.pcap"
 
@@ -25,8 +24,12 @@ class ReferenceFixtureTests(unittest.TestCase):
         snapshot = tracker.network_snapshot(now=1_700_000_001.3)
         self.assertEqual(len(snapshot.devices), 2)
 
-        client_a = next(device for device in snapshot.devices if device.ip == "10.0.10.11")
-        client_b = next(device for device in snapshot.devices if device.ip == "10.0.10.12")
+        client_a = next(
+            device for device in snapshot.devices if device.ip == "10.0.10.11"
+        )
+        client_b = next(
+            device for device in snapshot.devices if device.ip == "10.0.10.12"
+        )
         self.assertEqual((client_a.upload_packets, client_a.download_packets), (4, 4))
         self.assertEqual(client_a.active_flow_count, 1)  # DNS/UDP timeout not reached
         self.assertEqual(client_a.recent_flows[0].status, "closed")
@@ -45,4 +48,3 @@ class ReferenceFixtureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

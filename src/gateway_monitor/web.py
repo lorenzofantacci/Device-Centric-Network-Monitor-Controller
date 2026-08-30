@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import secrets
 import time
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 from flask import (
     Flask,
@@ -21,7 +22,6 @@ from flask import (
 from .policy import PolicyApplyError, PolicyError, PolicyManager
 from .tracker import TrafficTracker
 
-
 StatusProvider = Callable[[], Mapping[str, Any]]
 NowProvider = Callable[[], float]
 
@@ -35,10 +35,9 @@ def create_app(
     csrf_token: str | None = None,
 ) -> Flask:
     app = Flask(__name__)
-    secret = csrf_token or secrets.token_urlsafe(32)
-    app.secret_key = secret
-    app.config["CSRF_TOKEN"] = secret
-    provide_status = status_provider or (lambda: {})
+    app.secret_key = secrets.token_urlsafe(32)
+    app.config["CSRF_TOKEN"] = csrf_token or secrets.token_urlsafe(32)
+    provide_status = status_provider or (dict)
     provide_now = now_provider or time.time
 
     @app.context_processor
@@ -46,7 +45,7 @@ def create_app(
         return {"csrf_token": app.config["CSRF_TOKEN"]}
 
     @app.template_filter("bytes")
-    def format_bytes(value: int | float) -> str:
+    def format_bytes(value: float) -> str:
         amount = float(value)
         units = ("B", "KiB", "MiB", "GiB", "TiB")
         unit = units[0]
@@ -57,14 +56,12 @@ def create_app(
         return f"{amount:.0f} {unit}" if unit == "B" else f"{amount:.1f} {unit}"
 
     @app.template_filter("rate")
-    def format_rate(value: int | float) -> str:
+    def format_rate(value: float) -> str:
         return f"{format_bytes(value)}/s"
 
     @app.template_filter("timestamp")
     def format_timestamp(value: float) -> str:
-        return datetime.fromtimestamp(value, tz=timezone.utc).strftime(
-            "%Y-%m-%d %H:%M:%S UTC"
-        )
+        return datetime.fromtimestamp(value, tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     @app.template_filter("duration")
     def format_duration(value: float) -> str:
@@ -136,9 +133,7 @@ def create_app(
         if action not in {"block", "unblock"}:
             abort(400, "invalid policy action")
         try:
-            policies.set_destination_blocked(
-                device_ip, destination, action == "block"
-            )
+            policies.set_destination_blocked(device_ip, destination, action == "block")
         except PolicyApplyError as exc:
             flash(str(exc), "warning")
         except PolicyError as exc:

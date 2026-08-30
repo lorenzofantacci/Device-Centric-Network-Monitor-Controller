@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
+import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network, ip_address, ip_network
 from pathlib import Path
-import re
-import tomllib
-from typing import Any, Mapping
+from typing import Any
 
 
 class ConfigurationError(ValueError):
@@ -43,6 +44,7 @@ class MonitorConfig:
     rate_window_seconds: float = 5.0
     dns_context_seconds: float = 300.0
     recent_flow_limit: int = 200
+    destination_limit: int = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +72,7 @@ class AppConfig:
     nftables: NftablesConfig
 
     @classmethod
-    def from_mapping(cls, raw: Mapping[str, Any]) -> "AppConfig":
+    def from_mapping(cls, raw: Mapping[str, Any]) -> AppConfig:
         monitor_raw = _section(raw, "monitor")
         interface = monitor_raw.get("lan_interface")
         if not isinstance(interface, str) or not _INTERFACE_RE.fullmatch(interface):
@@ -89,6 +91,10 @@ class AppConfig:
             ) from exc
         if not isinstance(network, IPv4Network):
             raise ConfigurationError("only IPv4 internal networks are supported")
+        if network.prefixlen > 30:
+            raise ConfigurationError(
+                "monitor.internal_network must contain usable client addresses"
+            )
 
         gateway_values = monitor_raw.get("gateway_ips")
         if not isinstance(gateway_values, list) or not gateway_values:
@@ -100,11 +106,19 @@ class AppConfig:
             try:
                 parsed = ip_address(value)
             except ValueError as exc:
-                raise ConfigurationError(f"invalid gateway IPv4 address: {value}") from exc
+                raise ConfigurationError(
+                    f"invalid gateway IPv4 address: {value}"
+                ) from exc
             if not isinstance(parsed, IPv4Address):
                 raise ConfigurationError("only IPv4 gateway addresses are supported")
             if parsed not in network:
-                raise ConfigurationError(f"gateway address {parsed} is outside {network}")
+                raise ConfigurationError(
+                    f"gateway address {parsed} is outside {network}"
+                )
+            if parsed in {network.network_address, network.broadcast_address}:
+                raise ConfigurationError(
+                    f"gateway address {parsed} is not a usable host address"
+                )
             gateway_ips.add(parsed)
 
         monitor = MonitorConfig(
@@ -135,6 +149,10 @@ class AppConfig:
                 monitor_raw.get("recent_flow_limit", 200),
                 "monitor.recent_flow_limit",
             ),
+            destination_limit=_positive_integer(
+                monitor_raw.get("destination_limit", 1000),
+                "monitor.destination_limit",
+            ),
         )
 
         web_raw = _optional_section(raw, "web")
@@ -144,13 +162,19 @@ class AppConfig:
         try:
             host_address = ip_address(host)
         except ValueError as exc:
-            raise ConfigurationError("web.host must be a loopback IPv4 address") from exc
+            raise ConfigurationError(
+                "web.host must be a loopback IPv4 address"
+            ) from exc
         if not isinstance(host_address, IPv4Address) or not host_address.is_loopback:
             raise ConfigurationError(
                 "web.host must be loopback; use an SSH tunnel for remote access"
             )
         port = web_raw.get("port", 8080)
-        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        if (
+            isinstance(port, bool)
+            or not isinstance(port, int)
+            or not 1 <= port <= 65535
+        ):
             raise ConfigurationError("web.port must be an integer from 1 to 65535")
         web = WebConfig(host=str(host_address), port=port)
 
@@ -169,7 +193,9 @@ class AppConfig:
             raise ConfigurationError("nftables.binary must be an absolute nft path")
         binary = Path(binary_value)
         if not binary.is_absolute() or binary.name != "nft":
-            raise ConfigurationError("nftables.binary must be an absolute path named nft")
+            raise ConfigurationError(
+                "nftables.binary must be an absolute path named nft"
+            )
         nftables = NftablesConfig(enabled=enabled, binary=binary)
 
         return cls(monitor=monitor, web=web, storage=storage, nftables=nftables)
@@ -194,8 +220,9 @@ def load_config(path: str | Path) -> AppConfig:
     try:
         raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
     except OSError as exc:
-        raise ConfigurationError(f"cannot read configuration {config_path}: {exc}") from exc
+        raise ConfigurationError(
+            f"cannot read configuration {config_path}: {exc}"
+        ) from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigurationError(f"invalid TOML in {config_path}: {exc}") from exc
     return AppConfig.from_mapping(raw)
-

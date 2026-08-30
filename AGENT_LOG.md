@@ -135,3 +135,45 @@ privileged Linux gateway.
 - **Not run:** Linux live capture, systemd, netplan, forwarding/NAT, real
   nftables parsing/application, tcpdump/Wireshark comparison, VM reboot, and
   two-client enforcement remain privileged acceptance work.
+
+## 2026-08-31 — Final adversarial review
+
+### Issues found and fixed
+
+- Replaced per-packet rolling-rate events with bounded one-second buckets and
+  bounded per-device destination/DNS-address history.
+- Rejected subnets without usable client capacity and prevented network and
+  broadcast addresses from being configured or attributed as devices.
+- Made replay lifecycle deterministic by expiring prior flows against PCAP
+  event time rather than the Mac's wall clock.
+- Kept the final TCP ACK with a just-completed flow instead of creating a
+  phantom active flow for the same five-tuple.
+- Serialized policy mutations and reconciliation, revalidated all persisted
+  rows against the configured client subnet, and rejected malformed nftables
+  table-list JSON before invoking a transaction.
+- Added inbound as well as outbound drops for device/destination restrictions.
+- Made a failed or unexpectedly ended live capture cause a nonzero process exit
+  so the systemd restart policy can take effect.
+- Separated the Flask session secret from the form CSRF token and made Ruff
+  lint/format checks reproducible in local instructions and CI.
+
+### Final local evidence
+
+- **Static/unit/fixture:** Ruff check and format verification, 57 unit and local
+  integration tests, Python bytecode compilation, and `git diff main --check`
+  pass.
+- **Replay:** the committed fixture reports 12 packets, two devices, and three
+  active flows at the fixture clock with no normalization or capture error.
+- **Packaging:** a wheel rebuilt from the final tree includes application code,
+  templates, and CSS; forced installation into an isolated temporary virtual
+  environment passed `check-config` and replayed 12 packets/two devices.
+- **Safety:** no live capture, `nft`, `sudo`, route/interface change, firewall
+  change, or persistent host change was performed during final review.
+
+### Claims still awaiting privileged evidence
+
+Linux AF_PACKET capture and capabilities, generated nftables syntax/hook
+behavior, systemd sandbox behavior, forwarding/NAT and reboot persistence,
+two-client isolation, enforcement behavior, and exact tcpdump/tshark packet and
+`ip.len` comparisons remain unvalidated. The commands and acceptance thresholds
+for every item are in `docs/validation.md`.

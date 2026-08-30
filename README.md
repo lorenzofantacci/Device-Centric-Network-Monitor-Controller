@@ -55,7 +55,9 @@ These commands do not alter routes or firewall state:
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e .
+python -m pip install -e ".[dev]"
+ruff check src tests tools
+ruff format --check src tests tools
 python -m unittest discover -s tests -v
 dcnmc check-config --config config.example.toml
 dcnmc replay --config config.example.toml \
@@ -104,6 +106,8 @@ ssh -L 8080:127.0.0.1:8080 gateway-user@gateway-address
 ## Tests
 
 ```bash
+ruff check src tests tools
+ruff format --check src tests tools
 python -m unittest discover -s tests -v
 python -m compileall -q src tests tools
 ```
@@ -124,6 +128,9 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
   addresses are observational.
 - Counters can differ from other tools if capture windows, interfaces, filters,
   loss, or byte definitions differ.
+- Rate state uses bounded one-second buckets; a rolling-window boundary can
+  include up to one additional second. Per-device destination history retains
+  only the most recently observed configured number of distinct addresses.
 - One gateway process, in-memory live state, and no production throughput claim.
 - The local test suite cannot prove Linux privileges, routing/NAT persistence,
   nftables hook interaction, or two-VM isolation.

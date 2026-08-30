@@ -21,4 +21,3 @@
 11. Run all local tests, inspect the full diff against `main`, adversarially
     review and fix the implementation, then enumerate every remaining Linux/VM
     validation claim.
-

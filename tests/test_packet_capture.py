@@ -1,7 +1,7 @@
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-import unittest
 
 from scapy.layers.dns import DNS, DNSQR, DNSRR
 from scapy.layers.inet import IP, TCP, UDP
@@ -72,7 +72,9 @@ class PcapReplayTests(unittest.TestCase):
             result = PcapFileSource(path).run(seen.append, Event())
         self.assertEqual(result.packets_seen, 2)
         self.assertFalse(result.stopped)
-        self.assertEqual([packet[IP].src for packet in seen], ["10.0.10.11", "198.51.100.10"])
+        self.assertEqual(
+            [packet[IP].src for packet in seen], ["10.0.10.11", "198.51.100.10"]
+        )
 
 
 if __name__ == "__main__":

@@ -32,11 +32,15 @@ class MonitorService:
         *,
         expiry_poll_seconds: float = 1.0,
         run_expiry: bool = True,
+        event_time_expiry: bool = False,
     ) -> None:
+        if run_expiry and event_time_expiry:
+            raise ValueError("wall-clock and event-time expiry cannot both be enabled")
         self.source = source
         self.tracker = tracker
         self.expiry_poll_seconds = expiry_poll_seconds
         self.run_expiry = run_expiry
+        self.event_time_expiry = event_time_expiry
         self._stop = Event()
         self._lock = RLock()
         self._capture_thread: Thread | None = None
@@ -98,11 +102,15 @@ class MonitorService:
                 self._packets_seen += 1
             try:
                 normalized = normalize_packet(raw_packet)
-            except Exception:  # malformed capture input must not kill live capture
+            # Packet bytes are untrusted and Scapy can raise several unrelated
+            # decoder exceptions. One malformed packet must not end observation.
+            except Exception:  # noqa: BLE001
                 with self._lock:
                     self._normalization_errors += 1
                 return
             if normalized is not None:
+                if self.event_time_expiry:
+                    self.tracker.expire(now=normalized.timestamp)
                 self.tracker.process(normalized)
                 with self._lock:
                     self._packets_normalized += 1
@@ -115,7 +123,9 @@ class MonitorService:
             with self._lock:
                 self._packets_seen = max(self._packets_seen, result.packets_seen)
                 self._capture_completed = not result.stopped
-        except Exception as exc:
+        # PacketSource includes an external capture library; surface any fatal
+        # source failure through health/status instead of losing the thread.
+        except Exception as exc:  # noqa: BLE001
             with self._lock:
                 self._fatal_error = f"{type(exc).__name__}: {exc}"
         finally:
@@ -125,4 +135,3 @@ class MonitorService:
     def _expiry_worker(self) -> None:
         while not self._stop.wait(self.expiry_poll_seconds):
             self.tracker.expire()
-

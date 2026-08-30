@@ -8,6 +8,7 @@ udp_idle_timeout_seconds = 60
 rate_window_seconds = 5
 dns_context_seconds = 300
 recent_flow_limit = 200
+destination_limit = 1000
 
 [web]
 host = "127.0.0.1"
@@ -19,4 +20,3 @@ database_path = "/var/lib/dcnmc/state.db"
 [nftables]
 enabled = true
 binary = "/usr/sbin/nft"
-

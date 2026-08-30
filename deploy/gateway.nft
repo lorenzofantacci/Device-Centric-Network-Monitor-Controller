@@ -22,4 +22,3 @@ table ip dcnmc_gateway_nat {
         oifname "enp2s0" ip saddr 10.0.10.0/24 counter masquerade
     }
 }
-

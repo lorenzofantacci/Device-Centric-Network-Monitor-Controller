@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
-import time
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 from scapy.layers.inet import IP
 from scapy.sendrecv import sniff
 from scapy.utils import PcapReader
-
 
 PacketHandler = Callable[[Any], None]
 
@@ -44,7 +43,9 @@ class PcapFileSource:
                     return CaptureResult(packets_seen=packets_seen, stopped=True)
                 timestamp = float(packet.time)
                 if self.replay_speed and previous_timestamp is not None:
-                    delay = max(0.0, (timestamp - previous_timestamp) / self.replay_speed)
+                    delay = max(
+                        0.0, (timestamp - previous_timestamp) / self.replay_speed
+                    )
                     if stop_event.wait(delay):
                         return CaptureResult(packets_seen=packets_seen, stopped=True)
                 handler(packet)
@@ -83,4 +84,3 @@ class LivePacketSource:
                 lfilter=lambda packet: IP in packet,
             )
         return CaptureResult(packets_seen=packets_seen, stopped=True)
-

@@ -129,4 +129,3 @@ sudo nft delete table inet dcnmc
 Removing the baseline gateway tables or state database is deliberately not
 automated because those are destructive actions and may affect connectivity or
 the persisted restriction record.
-
