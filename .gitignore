@@ -4,6 +4,7 @@ __pycache__/
 .coverage
 .pytest_cache/
 .venv/
+.env.local
 build/
 dist/
 *.db
