@@ -1,7 +1,8 @@
 # Agent implementation log
 
-This log distinguishes repository work from validation that still requires the
-privileged Linux gateway.
+This chronological log distinguishes local repository evidence from privileged
+Linux gateway evidence. The latest privileged result is recorded in the final
+dated section and `docs/acceptance-2026-09-03.md`.
 
 ## 2026-08-30 — Planning milestone
 
@@ -398,3 +399,36 @@ for every item are in `docs/validation.md`.
 - All three VMs received soft/graceful reboots and returned with distinct boot
   IDs, persistent routes/NAT, healthy services, empty policy sets, and working
   independent TCP/UDP/ICMP connectivity.
+
+## 2026-09-03 — v1.0.0 release preparation
+
+### Release metadata and documentation
+
+- Changed the authoritative project and runtime versions from `1.0.0.dev0` to
+  `1.0.0` and added an artifact regression that keeps them equal.
+- Added the repository MIT license, SPDX package license metadata, and wheel
+  license-file declaration. Third-party dependency licenses remain separate.
+- Reconciled the README and lab topology with the completed dated Ubuntu
+  acceptance without expanding its claims. Earlier log entries remain as a
+  chronological record of what was pending at those milestones.
+
+### Safe local release evidence
+
+- **Unit/fixture/local integration:** all 94 tests pass.
+- **Static:** Ruff lint and format verification pass for `src`, `tests`, and
+  `tools`; Python bytecode compilation, dependency consistency, and
+  `git diff --check` pass.
+- **Configuration/replay:** the example configuration validates with effective
+  nftables enforcement enabled. The deterministic fixture reports 12 packets
+  seen/normalized, two devices, three active flows, zero errors, and zero
+  ignored packets.
+- **Packaging:** a clean wheel build produced
+  `device_centric_network_monitor-1.0.0-py3-none-any.whl` with SHA-256
+  `3f2f3ca2615d0df232441e58869cddac9eb291a167634f865164108b02baf915`.
+  Core Metadata reports version `1.0.0` and `License-Expression: MIT`; the wheel
+  contains `licenses/LICENSE`. An isolated Python 3.12 installation reports
+  both distribution and runtime version `1.0.0`.
+- **Gateway state:** no VM install was attempted because replacing the package
+  would alter the already accepted gateway state. No privileged acceptance was
+  repeated, and no live capture, nftables, systemd, route, interface, or
+  firewall command was run.

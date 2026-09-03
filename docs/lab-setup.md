@@ -25,7 +25,7 @@ Those claims predate the application, and the repository did not contain the VM
 files, netplan, sysctl, nftables rules, command output, or packet captures needed
 to verify them. Treat them as historical notes, not current validation.
 
-## Required v1 acceptance topology
+## Validated v1 acceptance topology
 
 ```text
                  VMware NAT / WAN test peer
@@ -45,4 +45,7 @@ WAN adapter and one LAN adapter.
 
 Example netplan and gateway rules are under `deploy/`. Interface names must be
 confirmed with `ip -br link` inside each VM; do not assume the historical names.
-Client B and the complete two-client path remain awaiting privileged validation.
+This two-client topology passed privileged Ubuntu 26.04 LTS ARM acceptance on
+2026-09-03. The observed interface names, traffic/accounting results, and
+limitations are recorded in
+[`acceptance-2026-09-03.md`](acceptance-2026-09-03.md).

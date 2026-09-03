@@ -1,14 +1,26 @@
 import re
+import tomllib
 import unittest
 from hashlib import sha256
 from pathlib import Path
 
+from gateway_monitor import __version__
 from gateway_monitor.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_release_version_and_license_metadata_are_consistent(self) -> None:
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+            "project"
+        ]
+        self.assertEqual(project["version"], "1.0.0")
+        self.assertEqual(__version__, project["version"])
+        self.assertEqual(project["license"], "MIT")
+        self.assertEqual(project["license-files"], ["LICENSE"])
+        self.assertTrue((ROOT / "LICENSE").is_file())
+
     def test_reference_fixture_hash_is_stable(self) -> None:
         fixture = ROOT / "tests" / "fixtures" / "reference.pcap"
         self.assertEqual(

@@ -156,5 +156,12 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
 - The local test suite cannot prove Linux privileges, routing/NAT persistence,
   nftables hook interaction, or two-VM isolation.
 
-The exact remaining acceptance procedure is in
-[`docs/validation.md`](docs/validation.md).
+The repeatable acceptance procedure is in
+[`docs/validation.md`](docs/validation.md); the exact completed run and its
+environment-specific evidence are recorded in
+[`docs/acceptance-2026-09-03.md`](docs/acceptance-2026-09-03.md).
+
+## License
+
+This repository's original code and documentation are available under the
+[MIT License](LICENSE). Third-party dependencies retain their own licenses.
