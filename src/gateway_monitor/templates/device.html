@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}{{ device.ip }} · Gateway monitor{% endblock %}
+{% block content %}
+  <div class="title-row">
+    <div>
+      <p><a href="{{ url_for('index') }}">← Network</a></p>
+      <h1>{{ device.ip }}</h1>
+      <p>{{ device.mac or 'MAC unavailable' }} · last seen {{ device.last_seen|timestamp }}</p>
+    </div>
+    <a class="button secondary" href="{{ url_for('device_detail', device_ip=device.ip) }}">Refresh</a>
+  </div>
+
+  <section class="metrics">
+    <div><span>Upload</span><strong>{{ device.upload_bytes_per_second|rate }}</strong><small>{{ device.upload_bytes|bytes }} total</small></div>
+    <div><span>Download</span><strong>{{ device.download_bytes_per_second|rate }}</strong><small>{{ device.download_bytes|bytes }} total</small></div>
+    <div><span>Packets ↑ / ↓</span><strong>{{ device.upload_packets }} / {{ device.download_packets }}</strong></div>
+    <div><span>Active flows</span><strong>{{ device.active_flow_count }}</strong></div>
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Network restriction</h2></div>
+    {% if policy.enforcement_available %}
+      {% if not policy.enforcement_synchronized %}
+        <div class="notice error">Desired policy is not confirmed in nftables: {{ policy.enforcement_error or 'reconciliation has not completed' }}.</div>
+        <p>Last confirmed device state:
+          {% if applied_device_blocked is none %}<strong>unknown</strong>{% elif applied_device_blocked %}<strong>blocked</strong>{% else %}<strong>allowed</strong>{% endif %}.
+        </p>
+        <p>Last confirmed destination blocks:
+          {% if applied_blocked_destinations is none %}<strong>unknown</strong>{% elif applied_blocked_destinations %}{% for destination in applied_blocked_destinations|sort %}<code>{{ destination }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<strong>none</strong>{% endif %}.
+        </p>
+      {% endif %}
+      <form method="post" action="{{ url_for('device_restriction', device_ip=device.ip) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% if device_blocked %}
+          <input type="hidden" name="action" value="unblock">
+          <button class="button" type="submit">Remove desired device block</button>
+        {% else %}
+          <input type="hidden" name="action" value="block">
+          <button class="button danger" type="submit">Block device</button>
+        {% endif %}
+        {% if policy.enforcement_synchronized and device_blocked %}
+          <span class="tag danger">all forwarded traffic blocked</span>
+        {% elif not policy.enforcement_synchronized %}
+          <span class="tag warning">desired state not confirmed</span>
+        {% endif %}
+      </form>
+      <form class="inline-form" method="post" action="{{ url_for('destination_restriction', device_ip=device.ip) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="block">
+        <label>Exact destination IPv4 <input name="destination" required inputmode="decimal" placeholder="198.51.100.10"></label>
+        <button class="button danger" type="submit">Block destination</button>
+      </form>
+      {% if blocked_destinations %}
+        <ul class="policies">
+          {% for destination in blocked_destinations|sort %}
+            <li><code>{{ destination }}</code>
+              {% if not policy.enforcement_synchronized %}
+                {% if applied_blocked_destinations is none %}<span class="tag warning">applied state unknown</span>{% elif destination in applied_blocked_destinations %}<span class="tag">last confirmed applied</span>{% else %}<span class="tag warning">not confirmed applied</span>{% endif %}
+              {% endif %}
+              <form method="post" action="{{ url_for('destination_restriction', device_ip=device.ip) }}">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="destination" value="{{ destination }}">
+                <input type="hidden" name="action" value="unblock">
+                <button class="link-button" type="submit">remove</button>
+              </form>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% else %}
+      <p>Enforcement is disabled in configuration. Controls do not store pretend policy. Existing <code>inet dcnmc</code> kernel rules are not inspected or removed; inspect or remove them explicitly before assuming traffic is unrestricted.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Active flows</h2><span>TCP/UDP metadata, not payload streams</span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Protocol</th><th>Remote endpoint</th><th>Status</th><th>↑ packets / bytes</th><th>↓ packets / bytes</th><th>Duration</th></tr></thead>
+        <tbody>
+          {% for flow in device.active_flows %}
+            <tr>
+              <td><a href="{{ url_for('flow_detail', device_ip=device.ip, flow_id=flow.flow_id) }}">{{ flow.protocol }}</a></td>
+              <td>{{ flow.remote_ip }}:{{ flow.remote_port }}{% if flow.dns_name %}<small>observed DNS: {{ flow.dns_name }}</small>{% endif %}</td>
+              <td><span class="tag">{{ flow.status }}</span></td>
+              <td>{{ flow.upload_packets }} / {{ flow.upload_bytes|bytes }}</td>
+              <td>{{ flow.download_packets }} / {{ flow.download_bytes|bytes }}</td>
+              <td>{{ flow.duration_seconds|duration }}</td>
+            </tr>
+          {% else %}<tr><td colspan="6">No active TCP/UDP flows.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Top destinations</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Address</th><th>Observed DNS context</th><th>Packets</th><th>IP bytes</th><th>Last seen</th></tr></thead>
+        <tbody>
+          {% for destination in device.destinations[:20] %}
+            <tr><td>{{ destination.address }}</td><td>{{ destination.dns_name or '—' }}</td><td>{{ destination.packets }}</td><td>{{ destination.ip_bytes|bytes }}</td><td>{{ destination.last_seen|timestamp }}</td></tr>
+          {% else %}<tr><td colspan="5">No destinations observed.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if device.recent_flows %}
+    <section>
+      <div class="section-title"><h2>Recently completed/expired flows</h2></div>
+      <ul class="flow-list">
+        {% for flow in device.recent_flows[:20] %}
+          <li><a href="{{ url_for('flow_detail', device_ip=device.ip, flow_id=flow.flow_id) }}">{{ flow.protocol }} {{ flow.remote_ip }}:{{ flow.remote_port }}</a><span>{{ flow.status }} · {{ (flow.upload_bytes + flow.download_bytes)|bytes }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,434 @@
+# Agent implementation log
+
+This chronological log distinguishes local repository evidence from privileged
+Linux gateway evidence. The latest privileged result is recorded in the final
+dated section and `docs/acceptance-2026-09-03.md`.
+
+## 2026-08-30 — Planning milestone
+
+### Evidence entering implementation
+
+- The repository contained only `README.md` and `docs/lab-setup.md`.
+- Git history contained no prior application source, configuration, tests, or
+  deleted implementation.
+- The supplied progress notes reported one gateway and Client A with forwarding
+  and NAT, but those claims were not reproducible from repository artifacts.
+- Client B, packet capture, flow reconstruction, UI, controls, and independent
+  validation were not implemented.
+
+### Decisions
+
+- Build one Python service with live capture and PCAP replay feeding the same
+  packet-normalization and tracking pipeline.
+- Attribute devices on the LAN side before NAT using configured private IPv4
+  addresses and observed Ethernet MAC addresses.
+- Define a flow by protocol plus device/remote IPv4 addresses and ports, oriented
+  from the device so both packet directions share one key.
+- Count IPv4 `ip.len` bytes, excluding Ethernet overhead, and document that
+  accounting definition for independent comparison.
+- Keep live observations in memory. Persist only restrictions required for
+  restart reconciliation.
+- Bind the web interface to loopback and keep nftables ownership within one
+  dedicated table.
+
+### Validation status
+
+- Planning inputs were audited read-only on macOS.
+- No Linux networking or firewall claims have been validated.
+
+## 2026-08-30 — Configuration and capture foundation
+
+### Implemented
+
+- Added the installable Python package and declared Flask/Scapy dependencies.
+- Added strict TOML configuration for the LAN, gateway addresses, timeouts,
+  loopback web endpoint, persistence path, and nftables executable.
+- Added a shared packet-source interface with deterministic PCAP replay and a
+  bounded-poll live capture implementation.
+- Added normalization of Ethernet/IPv4/TCP/UDP metadata, TCP flags, IPv4
+  `ip.len` accounting, and plaintext IPv4 DNS answers.
+
+### Validation
+
+- **Unit/fixture:** 9 tests passed for configuration, normalization, DNS, and
+  ordered PCAP replay.
+- **Local static:** Python bytecode compilation passed for `src` and `tests`.
+- **Not yet validated:** live capture was not run; it requires the Linux gateway
+  and packet-capture privileges.
+
+## 2026-08-30 — Device and flow engine
+
+### Implemented
+
+- Added explicit LAN attribution that orients upload/download around exactly one
+  configured non-gateway client and ignores ambiguous client-to-client frames.
+- Added IP/MAC device state, directional packet/IP-byte totals, rolling rates,
+  protocol counts, top-destination accounting, and time-bounded DNS context.
+- Added device-oriented bidirectional TCP/UDP flow keys that keep different
+  clients separate even when endpoints and ports match.
+- Added TCP SYN/SYN-ACK observations, FIN/RST completion, new-generation
+  handling, TCP/UDP inactivity expiry, and bounded recent-flow history.
+
+### Validation
+
+- **Unit:** 22 tests pass, including bidirectionality, two-device isolation,
+  rates, DNS expiry, TCP FIN/RST, SYN retransmission/generation, and
+  protocol-specific inactivity expiry.
+- **Not yet validated:** counts and lifecycle semantics have not yet been
+  compared with a gateway-side tcpdump/Wireshark capture.
+
+## 2026-08-31 — Interface, policy persistence, and controller boundary
+
+### Implemented
+
+- Added a background service that routes live or replayed packets through the
+  shared normalizer/tracker and reports capture failure without claiming
+  success.
+- Added a server-rendered network, device, and flow interface with loopback-only
+  configuration, health output, explicit observation labels, and CSRF-protected
+  policy actions.
+- Added SQLite desired-state persistence for whole-device and exact
+  device/destination IPv4 restrictions.
+- Added an nftables controller that inspects tables as JSON, validates persisted
+  values, checks a generated transaction, and atomically replaces only its own
+  `inet dcnmc` table through fixed subprocess arguments with `shell=False`.
+- Added `check-config`, deterministic JSON `replay`, monitoring-only
+  `serve-replay`, and live `run` CLI commands.
+
+### Validation
+
+- **Unit/local integration:** 40 tests pass across the CLI, configuration,
+  capture/replay, tracker, service, SQLite persistence, ruleset rendering,
+  failure behavior, CSRF, UI routes, and health status.
+- **Static:** Python bytecode compilation and `git diff --check` pass.
+- **Safety:** no `nft` command or host-network mutation was executed. Generated
+  nftables syntax still requires Linux `nft --check` and privileged acceptance.
+
+## 2026-08-31 — Reproducibility and deployment artifacts
+
+### Implemented
+
+- Added a deterministic 12-packet PCAP with two clients, DNS, bidirectional TCP
+  closure, UDP, and identical client/remote TCP endpoints across devices.
+- Replaced aspirational documentation with an honest status, explicit semantics,
+  installation steps, historical lab qualification, and an exact privileged
+  Linux acceptance procedure.
+- Added Ubuntu 24.04 example netplan, forwarding sysctl, baseline forwarding/NAT
+  tables, loopback application config, a capability-constrained systemd unit,
+  and a three-version GitHub Actions unit-test matrix.
+- Added artifact tests for the PCAP hash, local documentation links, deployment
+  configuration, service capabilities, and absence of global nftables flushes.
+
+### Validation
+
+- **Unit/fixture/local integration:** 47 tests pass after adding the committed
+  fixture and replay-clock regression test.
+- **Browser/local integration:** monitoring-only `serve-replay` rendered the
+  network, device, and reconstructed flow views; navigation and static CSS
+  worked; no browser console warnings/errors were reported.
+- Browser QA found and fixed historical replay snapshots incorrectly using wall
+  clock time, which had expired rates and DNS context in the UI.
+- **HTTP health:** fixture service reported 12 packets seen/normalized, two
+  devices, three active flows, no fatal error, and enforcement unavailable.
+- **Packaging:** a clean wheel build and isolated install included all templates
+  and CSS; installed `check-config` and PCAP replay reported 12 packets/two
+  devices.
+- **Not run:** Linux live capture, systemd, netplan, forwarding/NAT, real
+  nftables parsing/application, tcpdump/Wireshark comparison, VM reboot, and
+  two-client enforcement remain privileged acceptance work.
+
+## 2026-08-31 — Final adversarial review
+
+### Issues found and fixed
+
+- Replaced per-packet rolling-rate events with bounded one-second buckets and
+  bounded per-device destination/DNS-address history.
+- Rejected subnets without usable client capacity and prevented network and
+  broadcast addresses from being configured or attributed as devices.
+- Made replay lifecycle deterministic by expiring prior flows against PCAP
+  event time rather than the Mac's wall clock.
+- Kept the final TCP ACK with a just-completed flow instead of creating a
+  phantom active flow for the same five-tuple.
+- Serialized policy mutations and reconciliation, revalidated all persisted
+  rows against the configured client subnet, and rejected malformed nftables
+  table-list JSON before invoking a transaction.
+- Added inbound as well as outbound drops for device/destination restrictions.
+- Made a failed or unexpectedly ended live capture cause a nonzero process exit
+  so the systemd restart policy can take effect.
+- Separated the Flask session secret from the form CSRF token and made Ruff
+  lint/format checks reproducible in local instructions and CI.
+
+### Final local evidence
+
+- **Static/unit/fixture:** Ruff check and format verification, 57 unit and local
+  integration tests, Python bytecode compilation, and `git diff main --check`
+  pass.
+- **Replay:** the committed fixture reports 12 packets, two devices, and three
+  active flows at the fixture clock with no normalization or capture error.
+- **Packaging:** a wheel rebuilt from the final tree includes application code,
+  templates, and CSS; forced installation into an isolated temporary virtual
+  environment passed `check-config` and replayed 12 packets/two devices.
+- **Safety:** no live capture, `nft`, `sudo`, route/interface change, firewall
+  change, or persistent host change was performed during final review.
+
+### Claims still awaiting privileged evidence
+
+Linux AF_PACKET capture and capabilities, generated nftables syntax/hook
+behavior, systemd sandbox behavior, forwarding/NAT and reboot persistence,
+two-client isolation, enforcement behavior, and exact tcpdump/tshark packet and
+`ip.len` comparisons remain unvalidated. The commands and acceptance thresholds
+for every item are in `docs/validation.md`.
+
+## 2026-08-31 — Independent-review remediation
+
+### Findings remediated
+
+- **BLOCKER — TCP connection generations:** bare initiating SYNs from either
+  endpoint now start a new generation after a completed or incompatible active
+  generation. Unanswered retransmissions and simultaneous-open SYNs remain in
+  the compatible active generation.
+- **BLOCKER — nftables ownership:** `inet dcnmc` now carries the exact
+  `managed-by-dcnmc-v1` table comment. Reconciliation accepts an existing table
+  only when both that marker and a positive kernel handle are present, then
+  deletes the verified handle in the checked transaction. A same-named
+  unmarked collision stops reconciliation before either transaction command.
+- **IMPORTANT — strict configuration:** unknown sections/keys, non-RFC1918
+  subnets, unusable client capacity, incompatible TCP timeouts, non-finite
+  numeric timeouts, and relative state paths are rejected. `check-config`
+  prints the effective nftables enforcement state.
+- **IMPORTANT — desired/applied policy:** desired SQLite rows and
+  last-confirmed applied state are separate. Nonzero nft exits, `OSError`, and
+  timeouts preserve the desired and prior applied states, retain an error,
+  suppress success labels, and make enabled-enforcement health return 503.
+  Disabled enforcement explicitly reports kernel state unknown and neither
+  inspects nor removes a possibly stale table.
+- **IMPORTANT — outer transport boundary:** only transport and DNS directly
+  carried by the selected outer IPv4 packet are normalized; IP-in-IP and GRE
+  inner layers cannot become outer flows or DNS context.
+- **IMPORTANT — replay event time:** every normalized packet advances the
+  replay clock, including packets ignored for device attribution, so expiry and
+  `generated_at` share the same final event timestamp.
+- **IMPORTANT — DNS direction:** only received DNS responses contribute device
+  context; client-originated responses and outbound mDNS announcements do not.
+- **MINOR contracts:** configuration enforces usable non-gateway client
+  capacity, internal and limited broadcast destination rejection, an absolute
+  persistent database path, RFC1918 subnet scope, and closing-timeout ordering.
+
+### Regression and final local evidence
+
+- **Unit/fixture/local integration:** all 78 tests pass. New regressions cover
+  client- and remote-initiated reconnects, incompatible active generations,
+  unowned nft table collision, missing table handle, runner exception/timeout,
+  preserved last-confirmed state, UI/health failure reporting, IP-in-IP, GRE,
+  ignored `t=100`/`t=200` replay tail, outbound DNS response, strict keys, and
+  the tightened configuration/policy contracts.
+- **Adversarial rerun:** 19 named reproducer tests pass independently of the
+  broad suite. `check-config` reports `nftables enforcement enabled` for the
+  example configuration.
+- **Static/package:** Ruff check and format verification pass for the complete
+  tree; Python bytecode compilation, dependency consistency, and
+  `git diff --check` pass. A wheel rebuilt from the remediated tree contains all
+  Python modules, templates, and CSS.
+- **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface, or
+  firewall command was run. No Linux/VM acceptance was attempted.
+
+### Residual risks introduced or made explicit
+
+- An unmarked table created by an earlier development version now causes a safe
+  startup failure and requires an administrator-reviewed migration.
+- The ownership comment and handle behavior, generated nft syntax, and systemd
+  capability boundary remain unit-tested only until the documented Ubuntu VM
+  acceptance is performed.
+- Applied state is last-confirmed in-process state, not continuous drift
+  detection; an external table edit can make it stale until reconciliation or
+  restart.
+- Strict validation intentionally rejects previously tolerated typoed,
+  non-RFC1918, relative-path, or inconsistent configurations.
+
+## 2026-08-31 — Second independent-review remediation
+
+### Findings remediated
+
+- **BLOCKER — nftables ownership TOCTOU:** generated transactions now use
+  explicit `create table inet dcnmc` before adding any application objects. A
+  same-named table present before inspection is rejected by the ownership
+  check. A table introduced after inspection/check makes explicit creation fail
+  and nft atomically rolls back the batch. Existing marker-and-handle-verified
+  tables remain supported through handle deletion and explicit recreation in
+  one transaction.
+- **IMPORTANT — TCP SYN retransmissions:** normalized TCP metadata now includes
+  sequence and acknowledgment numbers. Each flow retains the first bare-SYN
+  sequence per direction. Identical initiating SYN retransmissions remain in
+  their generation after SYN-ACK, SYN-ACK retransmissions remain in place, a
+  different bare-SYN sequence is incompatible with the active generation, and
+  completed-generation reconnect behavior is preserved in both directions.
+- **IMPORTANT — actual outer IPv4:** capture admission and normalization now
+  require IPv4 to be the Ethernet frame's direct network-layer payload (or the
+  packet itself). Recursive Scapy membership/indexing is not used to admit an
+  IPv4 layer nested inside outer IPv6. Direct transport and DNS requirements
+  remain unchanged for admitted outer IPv4.
+- **IMPORTANT — monotonic event time:** event-time replay performs expiry and
+  processing under one tracker lock. A timestamp older than the current event
+  clock is counted as ignored and cannot change counters, rates, flows,
+  destinations, or DNS context. Timestamp zero uses an explicit `None` check
+  and remains a valid replay `generated_at` value.
+- **IMPORTANT — enforceable destinations:** gateway and all other configured
+  internal-subnet addresses are rejected with an explicit explanation that v1
+  destination policies support only traffic traversing the forward hook.
+- **MINOR — input/failure edges:** interface validation rejects `.`, `..`, `:`,
+  `/`, whitespace, and names longer than 15 characters. Dedicated tests inject
+  `OSError` and timeout failures during the actual apply command rather than
+  only during inspection/check.
+
+### Regression and final local evidence
+
+- **Unit/fixture/local integration:** all 89 tests pass. Eleven permanent tests
+  were added or materially expanded for the second review: the between-check
+  and apply collision, client/remote original-SYN retransmission after SYN-ACK,
+  bidirectional SYN-ACK retransmission, outer IPv6 containing inner IPv4 TCP and
+  UDP, live admission at the same boundary, `100 -> 200 -> 150` replay, stale
+  DNS, timestamp zero, Linux-incompatible interface names, forwarded-only
+  destinations, and apply-stage runner exceptions/timeouts.
+- **Adversarial rerun:** 31 named cases spanning both independent reviews pass
+  separately from the broad suite. The example `check-config` output still
+  reports effective nftables enforcement as enabled.
+- **Static/package:** Ruff check and format verification, Python bytecode
+  compilation, dependency consistency, `git diff --check`, and a clean wheel
+  build all pass. The wheel contains every application module, template, and
+  stylesheet.
+- **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface, or
+  firewall command was run. No Linux/VM acceptance was attempted.
+
+### New or clarified risks
+
+- Explicit `create` and nft batch rollback semantics are exercised by a
+  stateful adversarial runner but still require the documented real-nft Ubuntu
+  acceptance before being called privileged Linux evidence.
+- The conservative monotonic-time rule drops late packets from lifetime
+  accounting as well as time-based state. PCAPs must therefore be ordered when
+  exact packet/byte comparison is required; dropped late packets are reflected
+  in `packets_ignored`.
+- A genuine active-generation reconnect that deliberately reuses the exact
+  initial sequence and five-tuple is indistinguishable from a retransmission
+  without full TCP state/conntrack. The minimal v1 conservatively keeps it in
+  the current generation until completion or timeout.
+- Same-subnet destination controls are intentionally unavailable because that
+  traffic normally bypasses the gateway's forward hook.
+
+## 2026-08-31 — Live-time and VLAN review remediation
+
+### Findings remediated
+
+- **IMPORTANT — live backward timestamps:** tracker processing now receives an
+  explicit event-time-mode choice from the service. Deterministic replay still
+  rejects a packet older than its logical clock. Live mode instead processes
+  such a packet at the current logical timestamp, preserving packet/byte and
+  flow accounting without moving rates, ages, destinations, or expiry
+  backward. DNS answers from a regressed live timestamp are deliberately not
+  learned, so older optional context cannot replace newer context.
+- **IMPORTANT — VLAN-tagged outer IPv4:** the outer-layer selector now traverses
+  only directly nested Ethernet `Dot1Q` and `Dot1AD` headers before requiring
+  IPv4. Single-tag TCP/UDP and stacked VLAN IPv4 are supported by both
+  normalization and the shared live-admission predicate. The selector still
+  refuses to traverse IPv6, GRE, IP-in-IP, or any other network-layer protocol.
+
+### Regression and final local evidence
+
+- **Unit/fixture/local integration:** all 92 tests pass. New permanent tests are
+  `test_live_mode_processes_backward_timestamp_without_losing_traffic`,
+  `test_live_backward_dns_packet_is_counted_without_replacing_context`, and
+  `test_normalizes_ipv4_through_ethernet_vlan_headers`; the last covers one-tag
+  TCP, one-tag UDP, and stacked `Dot1AD`/`Dot1Q` UDP. The live-admission test was
+  expanded to admit a VLAN packet while rejecting outer IPv6.
+- **Adversarial rerun:** 34 named cases spanning all three reviews pass,
+  including replay `100 -> 200 -> 150`, replay DNS/expiry, timestamp zero,
+  VLAN, outer IPv6, GRE, IP-in-IP, TCP generation, nft ownership races, policy
+  state failures, and strict validation.
+- **Static:** Ruff check and format verification, Python bytecode compilation,
+  dependency consistency, and `git diff --check` pass.
+- **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface, or
+  firewall command was run. No Linux/VM acceptance was attempted.
+
+### Remaining semantic limits
+
+- A regressed live packet is observable traffic but its true ordering relative
+  to already processed flow flags cannot be recovered. v1 counts it in the
+  current logical instant; this is conservative for timeouts and accounting but
+  is not TCP reordering reconstruction.
+- VLAN behavior is locally covered with serialized Scapy frames and the shared
+  live-admission predicate. Physical/NIC offload and Linux capture presentation
+  remain part of the intentionally deferred gateway acceptance.
+
+## 2026-09-03 — Privileged Ubuntu 26.04 ARM acceptance
+
+### Outcome
+
+- **RELEASE VERDICT: PASS.** Commit
+  `6b5185d088a0c1d5bbecd2dda794c38238e1937c` passed the complete three-VM
+  privileged acceptance matrix. Detailed evidence is in
+  `docs/acceptance-2026-09-03.md`.
+- Actual gateway topology was WAN `enp2s0`/`172.16.211.129`, LAN
+  `enp26s0`/`10.0.10.1`, clients `10.0.10.11` and `10.0.10.12`, with one client
+  default route through the gateway and IPv4 forwarding enabled.
+- Clean package/systemd installation, dynamic-user capabilities, live
+  AF_PACKET capture, exact per-direction tshark accounting, NAT, both policy
+  modes, restart reconciliation, desired/applied failure reporting, collision
+  refusal, full three-VM reboot recovery, loopback-only UI, and final cleanup
+  all passed.
+- The pre-existing `table ip nat` was preserved through every application
+  action, deliberate collision, service restart, and gateway reboot.
+
+### Defect found and fixed
+
+- Ubuntu 26.04's tshark AppArmor profile rejected tcpdump-owned `/tmp` PCAPs
+  despite mode 0644. Byte-identical operator-owned copies were readable and
+  produced exact agreement. `docs/validation.md` now changes ownership only on
+  the two known temporary evidence files before tshark, and an artifact test
+  preserves that instruction.
+
+### Final evidence
+
+- The ordered 194-packet LAN PCAP replayed with 194 normalized packets, zero
+  errors, and zero ignored packets. Application and tshark matched exactly for
+  Client A upload/download (52/7,826 and 48/7,987) and Client B
+  upload/download (49/7,667 and 45/7,732).
+- Device-block and pair-block counters, independent captures, and client
+  behavior agreed. An unowned collision table was unchanged at SHA-256
+  `84bd10fa810f4dae42158599b870e2d0e4df13287a420ce1b00c1db9048f984e`
+  across failed startup.
+- All three VMs received soft/graceful reboots and returned with distinct boot
+  IDs, persistent routes/NAT, healthy services, empty policy sets, and working
+  independent TCP/UDP/ICMP connectivity.
+
+## 2026-09-03 — v1.0.0 release preparation
+
+### Release metadata and documentation
+
+- Changed the authoritative project and runtime versions from `1.0.0.dev0` to
+  `1.0.0` and added an artifact regression that keeps them equal.
+- Added the repository MIT license, SPDX package license metadata, and wheel
+  license-file declaration. Third-party dependency licenses remain separate.
+- Reconciled the README and lab topology with the completed dated Ubuntu
+  acceptance without expanding its claims. Earlier log entries remain as a
+  chronological record of what was pending at those milestones.
+
+### Safe local release evidence
+
+- **Unit/fixture/local integration:** all 94 tests pass.
+- **Static:** Ruff lint and format verification pass for `src`, `tests`, and
+  `tools`; Python bytecode compilation, dependency consistency, and
+  `git diff --check` pass.
+- **Configuration/replay:** the example configuration validates with effective
+  nftables enforcement enabled. The deterministic fixture reports 12 packets
+  seen/normalized, two devices, three active flows, zero errors, and zero
+  ignored packets.
+- **Packaging:** a clean wheel build produced
+  `device_centric_network_monitor-1.0.0-py3-none-any.whl` with SHA-256
+  `3f2f3ca2615d0df232441e58869cddac9eb291a167634f865164108b02baf915`.
+  Core Metadata reports version `1.0.0` and `License-Expression: MIT`; the wheel
+  contains `licenses/LICENSE`. An isolated Python 3.12 installation reports
+  both distribution and runtime version `1.0.0`.
+- **Gateway state:** no VM install was attempted because replacing the package
+  would alter the already accepted gateway state. No privileged acceptance was
+  repeated, and no live capture, nftables, systemd, route, interface, or
+  firewall command was run.

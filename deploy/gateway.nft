@@ -1,0 +1,24 @@
+#!/usr/sbin/nft -f
+
+# Example baseline for the isolated lab only.
+# Review interface names/subnet and existing rules before loading.
+# This file does not flush the global ruleset. The application owns a separate
+# inet dcnmc table at forward priority -10.
+
+table inet dcnmc_gateway_filter {
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+
+        ct state invalid counter drop
+        ct state established,related counter accept
+        iifname "enp26s0" oifname "enp2s0" ip saddr 10.0.10.0/24 counter accept
+    }
+}
+
+table ip dcnmc_gateway_nat {
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+
+        oifname "enp2s0" ip saddr 10.0.10.0/24 counter masquerade
+    }
+}

@@ -1,0 +1,22 @@
+[monitor]
+lan_interface = "enp26s0"
+internal_network = "10.0.10.0/24"
+gateway_ips = ["10.0.10.1"]
+tcp_idle_timeout_seconds = 300
+tcp_closing_timeout_seconds = 30
+udp_idle_timeout_seconds = 60
+rate_window_seconds = 5
+dns_context_seconds = 300
+recent_flow_limit = 200
+destination_limit = 1000
+
+[web]
+host = "127.0.0.1"
+port = 8080
+
+[storage]
+database_path = "/var/lib/dcnmc/state.db"
+
+[nftables]
+enabled = true
+binary = "/usr/sbin/nft"

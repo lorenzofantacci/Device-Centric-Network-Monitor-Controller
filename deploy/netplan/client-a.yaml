@@ -1,0 +1,19 @@
+# Example only: install inside Client A after confirming its interface name.
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    enp26s0:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses:
+        - 10.0.10.11/24
+      routes:
+        - to: default
+          via: 10.0.10.1
+      nameservers:
+        addresses:
+          - 1.1.1.1
+          - 9.9.9.9

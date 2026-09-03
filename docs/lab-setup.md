@@ -1,76 +1,51 @@
-# Lab Setup
+# Lab topology
 
-## Network
+## Historical state
 
-The project currently runs across two Ubuntu VMs: a gateway and a client.
+The original project notes reported this manually configured VMware topology:
 
-The gateway is between an external VMware NAT network and a separate private network used by client.
+```text
+Internet
+   |
+VMware NAT
+   |
+Gateway
+  enp2s0   WAN, DHCP
+  enp26s0  LAN, 10.0.10.1/24
+   |
+Private Ethernet network
+   |
+Client A  10.0.10.11/24, default via 10.0.10.1
+```
 
-Current setup:
+They also reported that Client A could ping `10.0.10.1` and `1.1.1.1`, with
+IPv4 forwarding and nftables masquerading persistent across reboots.
 
-    Internet
-        |
-    VMware NAT
-        |
-    Gateway
-      enp2s0   - external (DHCP)
-      enp26s0  - 10.0.10.1/24
-        |
-    Private network
-        |
-    Client A
-      enp26s0  - 10.0.10.11/24
-      gateway  - 10.0.10.1
+Those claims predate the application, and the repository did not contain the VM
+files, netplan, sysctl, nftables rules, command output, or packet captures needed
+to verify them. Treat them as historical notes, not current validation.
 
-The networks are separated so the client does not communicate externally on its own connection. 
-Its traffic is instead sent through the gateway where it will be monitored and controlled.
+## Validated v1 acceptance topology
 
-## Gateway
+```text
+                 VMware NAT / WAN test peer
+                            |
+                   Gateway WAN (DHCP)
+                   Gateway LAN 10.0.10.1/24
+                            |
+                  isolated private Ethernet
+                      /                  \
+       Client A 10.0.10.11       Client B 10.0.10.12
+       default 10.0.10.1         default 10.0.10.1
+```
 
-The gateway has two interfaces.
+Both clients must have exactly one virtual NIC on the private network. They must
+not retain a VMware NAT adapter that bypasses the gateway. The gateway has one
+WAN adapter and one LAN adapter.
 
-`enp2s0` connects to VMware's NAT network, currently gets its address through DHCP.
-
-`enp26s0` is connected to the private network and is statically configured as:
-
-    10.0.10.1/24
-
-The gateway currently has Internet access.
-
-## Client A
-
-Client A is only connected to the private network, statically configured as:
-
-    10.0.10.11/24
-
-with:
-
-    default via 10.0.10.1
-
-The client's route for traffic outside the local network.
-
-## Current state
-
-Client A can now reach both the gateway and external addresses:
-
-    ping 10.0.10.1
-    ping 1.1.1.1
-
-IPv4 forwarding is enabled on the gateway and nftables is used to
-masquerade traffic from 10.0.10.0/24 as it leaves through enp2s0.
-
-Both persist across reboots.
-
-Traffic now follows:
-
-    Client A (10.0.10.11)
-        |
-    Gateway (10.0.10.1)
-        |
-    forwarding + NAT
-        |
-    enp2s0
-        |
-    VMware NAT
-        |
-    Internet
+Example netplan and gateway rules are under `deploy/`. Interface names must be
+confirmed with `ip -br link` inside each VM; do not assume the historical names.
+This two-client topology passed privileged Ubuntu 26.04 LTS ARM acceptance on
+2026-09-03. The observed interface names, traffic/accounting results, and
+limitations are recorded in
+[`acceptance-2026-09-03.md`](acceptance-2026-09-03.md).

@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "device-centric-network-monitor"
+version = "1.0.0"
+description = "Minimal device-centric monitor/controller for an IPv4 Linux gateway"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+  "Flask>=3.0,<4",
+  "scapy>=2.6,<3",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.16,<1"]
+
+[project.scripts]
+dcnmc = "gateway_monitor.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gateway_monitor = ["templates/*.html", "static/*.css"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "BLE", "PIE", "PYI"]
