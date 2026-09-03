@@ -357,3 +357,44 @@ for every item are in `docs/validation.md`.
 - VLAN behavior is locally covered with serialized Scapy frames and the shared
   live-admission predicate. Physical/NIC offload and Linux capture presentation
   remain part of the intentionally deferred gateway acceptance.
+
+## 2026-09-03 — Privileged Ubuntu 26.04 ARM acceptance
+
+### Outcome
+
+- **RELEASE VERDICT: PASS.** Commit
+  `6b5185d088a0c1d5bbecd2dda794c38238e1937c` passed the complete three-VM
+  privileged acceptance matrix. Detailed evidence is in
+  `docs/acceptance-2026-09-03.md`.
+- Actual gateway topology was WAN `enp2s0`/`172.16.211.129`, LAN
+  `enp26s0`/`10.0.10.1`, clients `10.0.10.11` and `10.0.10.12`, with one client
+  default route through the gateway and IPv4 forwarding enabled.
+- Clean package/systemd installation, dynamic-user capabilities, live
+  AF_PACKET capture, exact per-direction tshark accounting, NAT, both policy
+  modes, restart reconciliation, desired/applied failure reporting, collision
+  refusal, full three-VM reboot recovery, loopback-only UI, and final cleanup
+  all passed.
+- The pre-existing `table ip nat` was preserved through every application
+  action, deliberate collision, service restart, and gateway reboot.
+
+### Defect found and fixed
+
+- Ubuntu 26.04's tshark AppArmor profile rejected tcpdump-owned `/tmp` PCAPs
+  despite mode 0644. Byte-identical operator-owned copies were readable and
+  produced exact agreement. `docs/validation.md` now changes ownership only on
+  the two known temporary evidence files before tshark, and an artifact test
+  preserves that instruction.
+
+### Final evidence
+
+- The ordered 194-packet LAN PCAP replayed with 194 normalized packets, zero
+  errors, and zero ignored packets. Application and tshark matched exactly for
+  Client A upload/download (52/7,826 and 48/7,987) and Client B
+  upload/download (49/7,667 and 45/7,732).
+- Device-block and pair-block counters, independent captures, and client
+  behavior agreed. An unowned collision table was unchanged at SHA-256
+  `84bd10fa810f4dae42158599b870e2d0e4df13287a420ce1b00c1db9048f984e`
+  across failed startup.
+- All three VMs received soft/graceful reboots and returned with distinct boot
+  IDs, persistent routes/NAT, healthy services, empty policy sets, and working
+  independent TCP/UDP/ICMP connectivity.

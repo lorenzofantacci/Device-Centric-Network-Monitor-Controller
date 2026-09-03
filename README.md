@@ -10,10 +10,13 @@ packet normalization, device attribution, flow tracking, aggregation, the web
 interface, SQLite policy persistence, and nftables transaction generation are
 covered by local automated tests.
 
-**Privileged Linux-gateway validation is still pending.** This repository does
-not claim that live capture, routing/NAT, systemd capabilities, or generated
-nftables rules have passed on the documented VM lab. Follow
-[`docs/validation.md`](docs/validation.md) before calling the release validated.
+**Privileged Linux-gateway validation passed on 2026-09-03** in the documented
+Ubuntu 26.04 LTS ARM three-VM lab. Live AF_PACKET capture, exact tshark
+accounting, routing/NAT, systemd capabilities and reboot recovery, nftables
+enforcement, persistence, failure reporting, and ownership-collision safety all
+passed. See the
+[`acceptance evidence`](docs/acceptance-2026-09-03.md) and repeat
+[`docs/validation.md`](docs/validation.md) after material deployment changes.
 
 ## What it does
 
@@ -74,7 +77,7 @@ traffic for two clients, not real user data.
 
 ## Linux gateway deployment
 
-The supported v1 target is Ubuntu 24.04 LTS with:
+The supported v1 target is Ubuntu 26.04 LTS (privileged-validated on ARM64) with:
 
 - one DHCP-configured WAN interface;
 - one Ethernet LAN interface with `10.0.10.1/24`;

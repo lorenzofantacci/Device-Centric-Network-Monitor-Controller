@@ -2,20 +2,23 @@
 
 ## Evidence status
 
-As of 2026-08-31:
+As of 2026-09-03, the privileged acceptance matrix passed on the documented
+Ubuntu 26.04 LTS ARM three-VM lab. The detailed command evidence, hashes,
+comparisons, baseline-firewall variance, and cleanup state are in
+[`acceptance-2026-09-03.md`](acceptance-2026-09-03.md).
 
 | Area | Evidence |
 |---|---|
-| Configuration and safety validation | Local unit tests |
-| Packet normalization and accounting | Synthetic packets + committed PCAP |
-| Device attribution and flow lifecycle | Unit tests + committed PCAP |
-| UI, CSRF, health, SQLite persistence | Local integration tests |
-| nftables command/ruleset generation | Unit tests only |
+| Configuration and safety validation | Local unit tests + privileged Linux gateway validation |
+| Packet normalization and accounting | Synthetic packets + committed PCAP + exact live-PCAP/tshark comparison |
+| Device attribution and flow lifecycle | Unit tests + committed PCAP + two-client live traffic |
+| UI, CSRF, health, SQLite persistence | Local integration + privileged restart/failure tests |
+| nftables command/ruleset generation | Unit tests + real nftables enforcement/collision tests |
 | macOS live capture | Not attempted; not the supported environment |
-| Linux live capture and capabilities | Awaiting privileged validation |
-| Two-client routing/NAT | Awaiting privileged validation |
-| Real nftables enforcement/reboot persistence | Awaiting privileged validation |
-| tcpdump/Wireshark comparison | Awaiting privileged validation |
+| Linux live capture and capabilities | Passed on Ubuntu 26.04 LTS ARM |
+| Two-client routing/NAT | Passed on Ubuntu 26.04 LTS ARM |
+| Real nftables enforcement/reboot persistence | Passed on Ubuntu 26.04 LTS ARM |
+| tcpdump/Wireshark comparison | Passed exactly on ordered live PCAP |
 
 Passing local tests is necessary but does not complete the Linux acceptance
 section below.
@@ -56,6 +59,8 @@ WAN_IF=enp2s0
 LAN_IF=enp26s0
 CLIENT_A=10.0.10.11
 CLIENT_B=10.0.10.12
+CAPTURE_USER=$(id -un)
+CAPTURE_GROUP=$(id -gn)
 ```
 
 These variable names are deliberately task-specific. Do not substitute broad
@@ -108,6 +113,15 @@ controlled WAN-side test server where possible:
 ```bash
 curl --max-time 10 http://TEST_SERVER_IPV4:TEST_TCP_PORT/
 iperf3 --client TEST_SERVER_IPV4 --udp --time 5 --bitrate 1M
+```
+
+Some Ubuntu AppArmor profiles allow tshark to read operator-owned temporary
+captures but deny a `/tmp` PCAP owned by tcpdump, even when its mode is 0644.
+Make only these known test captures operator-owned before invoking tshark:
+
+```bash
+sudo chown -- "$CAPTURE_USER:$CAPTURE_GROUP" \
+  /tmp/dcnmc-lan.pcap /tmp/dcnmc-wan.pcap
 ```
 
 Inspect:
@@ -238,5 +252,7 @@ Record in `AGENT_LOG.md` or a release validation note:
 - service restart and VM reboot results;
 - any packet loss, unsupported fragments, or discrepancies.
 
-Only after every acceptance item passes should the README status change from
-“privileged Linux-gateway validation pending” to “validated.”
+Only after every acceptance item passes should the README identify the exact
+validated Ubuntu release and link a dated evidence record. A run on another
+release or architecture is compatibility evidence, not a replacement for that
+record.

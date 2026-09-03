@@ -1,6 +1,6 @@
 # Ubuntu gateway installation
 
-This is the supported installation procedure for Ubuntu 24.04 LTS. It contains
+This is the supported installation procedure for Ubuntu 26.04 LTS. It contains
 privileged commands and must be run only inside the gateway VM after taking a
 snapshot and ensuring VMware console access.
 

@@ -34,6 +34,12 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn("DynamicUser=yes", service)
         self.assertIn("ProtectSystem=strict", service)
 
+    def test_validation_accounts_for_tshark_apparmor_ownership(self) -> None:
+        validation = (ROOT / "docs" / "validation.md").read_text(encoding="utf-8")
+        self.assertIn("CAPTURE_USER=$(id -un)", validation)
+        self.assertIn("CAPTURE_GROUP=$(id -gn)", validation)
+        self.assertIn('sudo chown -- "$CAPTURE_USER:$CAPTURE_GROUP"', validation)
+
     def test_local_markdown_links_exist(self) -> None:
         markdown_files = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
         pattern = re.compile(r"\[[^]]+\]\(([^)]+)\)")
