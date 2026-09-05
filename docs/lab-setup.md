@@ -49,3 +49,7 @@ This two-client topology passed privileged Ubuntu 26.04 LTS ARM acceptance on
 2026-09-03. The observed interface names, traffic/accounting results, and
 limitations are recorded in
 [`acceptance-2026-09-03.md`](acceptance-2026-09-03.md).
+
+The later physical USB-Ethernet/COVR bridge deployment is separate from this
+historical VM acceptance topology and is documented in
+[`physical-deployment.md`](physical-deployment.md).

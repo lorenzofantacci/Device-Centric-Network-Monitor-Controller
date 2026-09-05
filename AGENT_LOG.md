@@ -432,3 +432,62 @@ for every item are in `docs/validation.md`.
   would alter the already accepted gateway state. No privileged acceptance was
   repeated, and no live capture, nftables, systemd, route, interface, or
   firewall command was run.
+
+## 2026-09-05 — v1.1 device identity and DHCP-aware address history
+
+### Decisions and implementation
+
+- Added an additive SQLite identity schema separating logical devices, observed
+  MACs, temporal client addresses, and DHCP hostname observations. Existing v1
+  policy tables are never dropped, rewritten, or guessed into device identity.
+- Treats a valid LAN MAC as the strongest local identity observation, not a
+  permanent global identifier. Invalid/missing packet MACs retain address
+  evidence without crashing capture. The same IP can belong to different MAC
+  identities at different times.
+- Added strict optional dnsmasq lease-file configuration and a read-only polling
+  worker. The parser handles `*` hostnames, infinite and expiring leases,
+  malformed/out-of-scope rows, duplicate updates, hostname appearance, and
+  active-DHCP precedence over late packets from an old address.
+- Kept packet/flow reconstruction intact. Flow keys now include logical device
+  ID and the original observed client IP, allowing device totals and current
+  views to span an address transition without rewriting packet evidence.
+- Added logical device and logical device/destination desired-policy tables.
+  Reconciliation resolves current IPs through the existing checked, atomic,
+  ownership-safe nftables controller. Address changes move effective policy;
+  failed moves retain the existing desired/applied error distinction. Legacy v1
+  exact-IP policy remains enforced and a UI unblock removes a matching current
+  legacy row to avoid a hidden surviving restriction.
+- Updated the server-rendered UI with stable logical routes, display name,
+  current/previous IPs, MAC, observed DHCP hostname/history, temporal address
+  evidence, and each flow's original client IP.
+- Added the physical USB-WAN/USB-LAN/COVR bridge topology, a dnsmasq drop-in,
+  physical netplan/nft examples, installation/permission guidance, and exact
+  v1.1 manual acceptance steps. OUI/vendor data and nDPI remain deferred.
+- Bumped package/runtime version to `1.1.0`. No runtime dependency was added.
+
+### Local evidence
+
+- **Unit/fixture/local integration:** all 112 tests pass, including same-MAC IP
+  change, idempotent lease polling, hostname appearance, IP reuse by a new MAC,
+  expiry, malformed rows, additive v1 database migration/reopen, logical UI
+  de-duplication, cross-address flow evidence, DHCP worker status, health
+  failure reporting, logical block/destination following, and legacy-policy
+  unblock behavior.
+- **Static/config/replay:** Ruff lint/format, Python bytecode compilation,
+  `git diff --check`, strict physical example configuration validation, and the
+  committed 12-packet replay pass. Replay still reports two logical devices,
+  three active flows, zero normalization errors, and zero ignored packets.
+- **Packaging environment:** package metadata and artifact tests pass at version
+  `1.1.0`. A wheel was not rebuilt because this existing local virtual
+  environment lacks the declared build frontend/backend; installing build
+  tooling was not treated as product dependency churn.
+- **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface,
+  firewall, dnsmasq, VMware, or Mac host networking command was run.
+
+### Required external validation
+
+- Repeat the v1.1 section of `docs/validation.md` on the Ubuntu physical gateway:
+  verify lease-file readability by the dynamic service user, one-row rendering
+  for `d2:e9:27:49:d7:85` across `10.0.10.11 -> 10.0.10.139`, traffic evidence,
+  logical block movement in nftables, independent client isolation, and
+  identity survival across service/gateway restart.

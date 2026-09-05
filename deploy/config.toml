@@ -1,5 +1,5 @@
 [monitor]
-lan_interface = "enp26s0"
+lan_interface = "enx6c1ff7eb5071"
 internal_network = "10.0.10.0/24"
 gateway_ips = ["10.0.10.1"]
 tcp_idle_timeout_seconds = 300
@@ -16,6 +16,11 @@ port = 8080
 
 [storage]
 database_path = "/var/lib/dcnmc/state.db"
+
+[dhcp]
+enabled = true
+lease_file = "/var/lib/misc/dnsmasq.leases"
+poll_seconds = 5
 
 [nftables]
 enabled = true

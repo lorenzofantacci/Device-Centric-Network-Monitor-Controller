@@ -63,8 +63,33 @@ whitespace are rejected.
 - Client ↔ configured gateway traffic: attributed to the client even though it
   is locally terminated rather than forwarded.
 
-The observed client-side Ethernet address becomes the device MAC. Enforcement
-uses the static client IP, not the MAC.
+The observed client-side Ethernet address is associated with a persistent
+logical device. For this Ethernet/Wi-Fi LAN, MAC is the strongest local
+observation, but it is not treated as universally permanent: private Wi-Fi
+MACs, MAC changes, and replacement interfaces may create distinct logical
+devices.
+
+The additive SQLite identity schema separates `devices`, `device_macs`,
+`device_addresses`, and `device_hostnames`. An address observation retains its
+original IP, first/last-seen times, source (`packet` or `dhcp`), current flag,
+and lease expiry. The same MAC moving to another IP updates one logical device;
+the old IP remains historical. The same IP later observed for another MAC is a
+new device and does not merge history by address alone. `*` in a dnsmasq lease
+is absence of a hostname observation. Hostnames are labeled DHCP observations,
+not canonical identity.
+
+At startup the tracker loads persisted identity/address history. Live traffic
+counters, rates, DNS context, destinations, and flows remain in memory and
+restart at zero.
+
+When `[dhcp].enabled` is true, a background worker polls the configured dnsmasq
+lease file. Malformed, non-IPv4, invalid-MAC, gateway, and out-of-subnet rows are
+logged and skipped. Repeated leases update timestamps without duplicate rows;
+expired leases remain history but cease to prove a current assignment. A valid
+active DHCP lease outranks a straggling packet observed under an older address.
+An infinite dnsmasq lease (`0` expiry) remains current until replaced. The
+worker only reads the file and reports read errors through service status and
+health.
 
 ## Byte accounting
 
@@ -81,12 +106,15 @@ and `ip.len` definition.
 The canonical key is already oriented around the attributed device:
 
 ```text
-(protocol, device_ip, device_port, remote_ip, remote_port)
+(protocol, logical_device_id, observed_device_ip, device_port, remote_ip, remote_port)
 ```
 
 Reversing a packet therefore changes its direction counters but not its key.
 Two devices contacting an identical remote IP/port from an identical source port
-remain separate because `device_ip` is part of the key.
+remain separate because `logical_device_id` is part of the key. A device may
+have flows under old and new client IPs at the same time; every flow preserves
+the client IP actually present in its packets while device totals aggregate
+across those flows.
 
 ### TCP
 
@@ -168,11 +196,24 @@ authentication layer; remote access uses an SSH tunnel.
 
 ## Restriction model
 
-SQLite stores desired policy only:
+SQLite stores identity observations and desired policy:
 
-- blocked client IPv4 addresses;
-- blocked `(client IPv4, exact forwarded destination IPv4)` pairs outside the
-  configured internal subnet.
+- logical blocked devices and logical `(device, exact forwarded destination)`
+  pairs;
+- legacy v1 blocked client IPv4 rows and address/destination pairs, retained
+  unchanged during migration.
+
+Logical desired policy resolves to the device's current address during
+reconciliation. A DHCP address change triggers another reconciliation, removing
+the stale effective address and installing the new one in the same existing
+atomic table replacement path. A logical block with no current address remains
+desired but has no effective nftables element until an address is observed.
+Legacy v1 IP policy is not guessed into a logical identity because the old
+database contains no trustworthy historical ownership evidence. It remains
+enforced as an exact-address rule. When the current owner uses the UI to
+unblock that address/destination, the matching legacy row and logical desired
+row are both removed so an apparently successful unblock cannot leave a hidden
+v1 rule behind.
 
 The v1 controller acts only in the nftables `forward` hook. Gateway addresses
 and other addresses inside the configured LAN are rejected as destination
