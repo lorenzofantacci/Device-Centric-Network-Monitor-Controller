@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
@@ -18,6 +19,45 @@ class FailingSource:
 
 
 class ServiceTests(unittest.TestCase):
+    def test_polls_dnsmasq_leases_and_reports_status(self) -> None:
+        packets = [
+            Ether(src="02:00:00:00:00:11", dst="02:00:00:00:00:01")
+            / IP(src="10.0.10.11", dst="198.51.100.10")
+            / UDP(sport=50000, dport=443)
+        ]
+        packets[0].time = 100
+        with TemporaryDirectory() as directory:
+            pcap = Path(directory) / "one.pcap"
+            leases = Path(directory) / "dnsmasq.leases"
+            wrpcap(str(pcap), packets)
+            leases.write_text(
+                "2000000000 02:00:00:00:00:11 10.0.10.139 iphone "
+                "01:02:00:00:00:00:11\n",
+                encoding="utf-8",
+            )
+            tracker = TrafficTracker(monitor_config())
+            service = MonitorService(
+                PcapFileSource(pcap),
+                tracker,
+                run_expiry=False,
+                dhcp_lease_file=leases,
+                dhcp_poll_seconds=0.01,
+            )
+            service.start()
+            self.assertTrue(service.wait(2))
+            deadline = monotonic() + 1
+            while service.status().dhcp_last_read_at is None and monotonic() < deadline:
+                sleep(0.01)
+            status = service.status()
+            service.stop()
+        self.assertTrue(status.dhcp_enabled)
+        self.assertEqual(status.dhcp_active_leases, 1)
+        self.assertIsNone(status.dhcp_error)
+        devices = tracker.network_snapshot().devices
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0].current_ip, "10.0.10.139")
+        self.assertEqual(devices[0].dhcp_hostname, "iphone")
+
     def test_processes_pcap_through_normalizer_and_tracker(self) -> None:
         packets = [
             Ether(src="02:00:00:00:00:11", dst="02:00:00:00:00:01")

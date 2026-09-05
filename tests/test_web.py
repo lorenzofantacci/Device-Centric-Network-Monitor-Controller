@@ -164,6 +164,23 @@ class WebTests(unittest.TestCase):
         self.assertFalse(response.get_json()["ok"])
         store.close()
 
+    def test_health_reports_configured_dhcp_read_failure(self) -> None:
+        policies, store = policy_manager(None)
+        app = create_app(
+            populated_tracker(),
+            policies,
+            status_provider=lambda: {
+                "fatal_error": None,
+                "dhcp_enabled": True,
+                "dhcp_error": "PermissionError: lease file unreadable",
+            },
+        )
+        response = app.test_client().get("/healthz")
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.get_json()["ok"])
+        self.assertIn("unreadable", response.get_json()["dhcp_error"])
+        store.close()
+
 
 if __name__ == "__main__":
     unittest.main()
