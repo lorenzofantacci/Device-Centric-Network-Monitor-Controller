@@ -14,7 +14,9 @@ from pathlib import Path
 from werkzeug.serving import make_server
 
 from .capture import LivePacketSource, PcapFileSource
+from .classification import DisabledClassifier, NdpiClassifier
 from .config import AppConfig, ConfigurationError, load_config
+from .history import HistoryStore
 from .identity import IdentityStore
 from .policy import NftablesController, PolicyError, PolicyManager, PolicyStore
 from .service import MonitorService
@@ -91,7 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _load_replay(
     config: AppConfig, pcap: Path
 ) -> tuple[TrafficTracker, MonitorService]:
-    tracker = TrafficTracker(config.monitor)
+    tracker = TrafficTracker(config.monitor, classifier=_classifier(config))
     service = MonitorService(
         PcapFileSource(pcap),
         tracker,
@@ -101,9 +103,11 @@ def _load_replay(
     service.start()
     if not service.wait(timeout=60):
         service.stop()
+        tracker.close()
         raise RuntimeError("PCAP replay did not complete within 60 seconds")
     status = service.status()
     if status.fatal_error:
+        tracker.close()
         raise OSError(status.fatal_error)
     return tracker, service
 
@@ -116,10 +120,12 @@ def _replay(config: AppConfig, pcap: Path, *, pretty: bool) -> int:
         "pcap": str(pcap),
         "capture": service.status().as_dict(),
         "packets_ignored": tracker.packets_ignored,
+        **tracker.diagnostics(),
         "network": tracker.network_snapshot(now=snapshot_time).as_dict(),
     }
     print(json.dumps(output, indent=2 if pretty else None, sort_keys=True))
-    return 0
+    tracker.close()
+    return 0 if output["classification"]["healthy"] else 1
 
 
 def _serve_replay(config: AppConfig, pcap: Path) -> int:
@@ -140,6 +146,7 @@ def _serve_replay(config: AppConfig, pcap: Path) -> int:
     try:
         return _serve(app, config)
     finally:
+        tracker.close()
         store.close()
 
 
@@ -166,6 +173,8 @@ def _run_live(config: AppConfig) -> int:
         identity_store=identities,
     )
     service: MonitorService | None = None
+    tracker: TrafficTracker | None = None
+    history: HistoryStore | None = None
     try:
         policies.reconcile()
 
@@ -175,10 +184,19 @@ def _run_live(config: AppConfig) -> int:
             except PolicyError as exc:
                 LOG.error("logical-device policy reconciliation failed: %s", exc)
 
+        history = (
+            HistoryStore(config.storage.database_path, config.history)
+            if config.history.enabled
+            else None
+        )
+        if history:
+            history.prune(time.time())
         tracker = TrafficTracker(
             config.monitor,
             identities,
             identity_changed=identity_changed,
+            classifier=_classifier(config),
+            history=history,
         )
         service = MonitorService(
             LivePacketSource(config.monitor.lan_interface),
@@ -198,6 +216,10 @@ def _run_live(config: AppConfig) -> int:
     finally:
         if service is not None:
             service.stop()
+        if tracker is not None:
+            tracker.close()
+        if history is not None:
+            history.close()
         store.close()
         identities.close()
 
@@ -246,6 +268,15 @@ def _serve(  # type: ignore[no-untyped-def]
         signal.signal(signal.SIGTERM, previous_term)
         server.server_close()
     return 0
+
+
+def _classifier(config: AppConfig):
+    settings = config.classification
+    return (
+        NdpiClassifier(settings.library_path, settings.max_flows, settings.max_packets)
+        if settings.enabled
+        else DisabledClassifier()
+    )
 
 
 if __name__ == "__main__":

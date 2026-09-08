@@ -10,7 +10,9 @@ from ipaddress import IPv4Address, ip_address
 from threading import RLock
 from typing import Any, Literal
 
+from .classification import Classification, Classifier, DisabledClassifier
 from .config import MonitorConfig
+from .history import HistoryStore
 from .identity import (
     AddressObservation,
     DeviceIdentity,
@@ -66,6 +68,9 @@ class FlowState:
     fin_from_remote: bool = False
     reset_seen: bool = False
     completion: str | None = None
+    classification: Classification = Classification()
+    dns_name: str | None = None
+    dns_observed_at: float | None = None
 
     @property
     def status(self) -> str:
@@ -146,6 +151,8 @@ class FlowSnapshot:
     status: str
     dns_name: str | None
     active: bool
+    classification: Classification = Classification()
+    dns_observed_at: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -267,9 +274,16 @@ class TrafficTracker:
         identity_store: IdentityStore | None = None,
         *,
         identity_changed: Callable[[], None] | None = None,
+        classifier: Classifier | None = None,
+        history: HistoryStore | None = None,
     ) -> None:
         self.config = config
+        self.classifier = classifier or DisabledClassifier()
+        self.classification_enabled = self.classifier.status()["enabled"]
+        self.history = history
+        self.classifier_error: str | None = None
         self._lock = RLock()
+        self._closed = False
         self.identity_store = identity_store or IdentityStore(
             ":memory:",
             internal_network=config.internal_network,
@@ -295,9 +309,15 @@ class TrafficTracker:
             return self._last_packet_timestamp
 
     def process(
-        self, packet: NormalizedPacket, *, event_time_mode: bool = False
+        self,
+        packet: NormalizedPacket,
+        *,
+        event_time_mode: bool = False,
+        l3_bytes: bytes = b"",
     ) -> AttributedPacket | None:
         with self._lock:
+            if self._closed:
+                return None
             timestamp_moved_backward = (
                 self._last_packet_timestamp is not None
                 and packet.timestamp < self._last_packet_timestamp
@@ -336,7 +356,7 @@ class TrafficTracker:
             # but its optional DNS answer must not replace newer context.
             if not timestamp_moved_backward:
                 self._update_dns(device, attributed)
-            self._update_flow(device, attributed)
+            self._update_flow(device, attributed, l3_bytes)
             if identity_result.current_address_changed and self._identity_changed:
                 self._identity_changed()
         return attributed
@@ -387,6 +407,8 @@ class TrafficTracker:
         for device in self._device_states.values():
             self._prune_rate_events(device, timestamp)
             self._prune_dns(device, timestamp)
+        if self.history:
+            self.history.prune(timestamp)
         return len(expired)
 
     def network_snapshot(self, now: float | None = None) -> NetworkSnapshot:
@@ -538,7 +560,9 @@ class TrafficTracker:
                     name=answer.name, last_seen=attributed.packet.timestamp
                 )
 
-    def _update_flow(self, device: DeviceState, attributed: AttributedPacket) -> None:
+    def _update_flow(
+        self, device: DeviceState, attributed: AttributedPacket, l3_bytes: bytes
+    ) -> None:
         packet = attributed.packet
         if (
             packet.protocol not in {"TCP", "UDP"}
@@ -577,6 +601,7 @@ class TrafficTracker:
             completed = self._recent_completed_flow(key, packet.timestamp)
             if completed is not None:
                 self._count_flow_packet(completed, attributed)
+                self._persist(completed)
                 return
         if flow is None:
             flow = FlowState(
@@ -589,6 +614,21 @@ class TrafficTracker:
             self._active_flows[key] = flow
 
         self._count_flow_packet(flow, attributed)
+        dns = device.dns_by_address.get(key.remote_ip)
+        if dns and packet.timestamp - dns.last_seen <= self.config.dns_context_seconds:
+            flow.dns_name, flow.dns_observed_at = dns.name, dns.last_seen
+        if not flow.classification.finalized:
+            try:
+                flow.classification = self.classifier.observe(
+                    flow.flow_id, l3_bytes, packet.timestamp
+                )
+            except Exception as exc:  # noqa: BLE001
+                # Backend bugs must not discard already counted traffic or payload-log.
+                self.classifier_error = type(exc).__name__
+                self._finish_classification(flow, "classifier_error")
+                flow.classification = replace(
+                    flow.classification, state="error", finalized=True
+                )
 
         if packet.protocol == "TCP":
             if packet.tcp_flags & TCP_SYN:
@@ -668,7 +708,9 @@ class TrafficTracker:
         if flow is None:
             return
         flow.completion = completion
+        self._finish_classification(flow, completion)
         self._recent_flows.appendleft(flow)
+        self._persist(flow)
 
     def _device_snapshot(self, device: DeviceState, now: float) -> DeviceSnapshot:
         self._prune_rate_events(device, now)
@@ -758,7 +800,17 @@ class TrafficTracker:
             upload_bytes=flow.upload_bytes,
             download_bytes=flow.download_bytes,
             status=flow.status,
-            dns_name=self._dns_name(device, flow.key.remote_ip, now),
+            dns_name=(
+                self._dns_name(device, flow.key.remote_ip, now)
+                if active
+                else flow.dns_name
+            ),
+            dns_observed_at=(
+                device.dns_by_address[flow.key.remote_ip].last_seen
+                if active and self._dns_name(device, flow.key.remote_ip, now)
+                else (None if active else flow.dns_observed_at)
+            ),
+            classification=flow.classification,
             active=active,
         )
 
@@ -788,3 +840,55 @@ class TrafficTracker:
         ]
         for address in expired:
             del device.dns_by_address[address]
+
+    def _finish_classification(self, flow: FlowState, reason: str) -> None:
+        if flow.classification.finalized:
+            return
+        try:
+            flow.classification = self.classifier.finalize(flow.flow_id, reason)
+        except Exception as exc:  # noqa: BLE001
+            self.classifier_error = type(exc).__name__
+            flow.classification = replace(
+                flow.classification,
+                state="error",
+                finalized=True,
+                finalization_reason=reason,
+            )
+
+    def finish_classification(self, reason: str = "replay_eof") -> None:
+        # Replay preserves the established last-packet live-flow snapshot semantics,
+        # but no native states survive EOF. EOF is not a TCP close observation.
+        with self._lock:
+            for flow in self._active_flows.values():
+                self._finish_classification(flow, reason)
+
+    def _persist(self, flow: FlowState) -> None:
+        if self.history:
+            device = self._device_states[flow.key.device_id]
+            self.history.record(
+                self._flow_snapshot(
+                    flow, device, flow.last_seen, active=False
+                ).as_dict(),
+                self._last_packet_timestamp or flow.last_seen,
+            )
+
+    def diagnostics(self) -> dict:
+        with self._lock:
+            classification = self.classifier.status()
+            classification["boundary_error"] = self.classifier_error
+            classification["healthy"] &= self.classifier_error is None
+            return {
+                "classification": classification,
+                "history": self.history.status()
+                if self.history
+                else {"enabled": False, "healthy": True},
+            }
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            for key in list(self._active_flows):
+                self._finalize(key, "shutdown")
+            self.classifier.close()

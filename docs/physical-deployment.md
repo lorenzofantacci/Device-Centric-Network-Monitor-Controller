@@ -1,5 +1,10 @@
 # Proven physical gateway topology
 
+> v1.2 branch extension: see [nDPI integration and recent history](ndpi.md)
+> for the pinned dependency, lifecycle, additive schema, upgrade/rollback,
+> privacy boundaries and acceptance procedure. Earlier acceptance records
+> describe their named release, not validation of the new classifier.
+
 The v1 packet/accounting/control path has been exercised on a real physical
 datapath hosted by an Ubuntu gateway VM. This documents observed deployment
 evidence; it does not make VMware a software requirement.

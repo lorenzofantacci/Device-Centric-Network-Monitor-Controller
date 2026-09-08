@@ -1,5 +1,10 @@
 # Ubuntu gateway installation
 
+> v1.2 branch extension: see [nDPI integration and recent history](ndpi.md)
+> for the pinned dependency, lifecycle, additive schema, upgrade/rollback,
+> privacy boundaries and acceptance procedure. Earlier acceptance records
+> describe their named release, not validation of the new classifier.
+
 This is the supported installation procedure for Ubuntu 26.04 LTS. It contains
 privileged commands and must be run only inside the gateway VM after taking a
 snapshot and ensuring VMware console access.

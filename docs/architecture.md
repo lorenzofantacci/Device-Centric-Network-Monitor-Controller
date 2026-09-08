@@ -1,5 +1,10 @@
 # Architecture and semantics
 
+> v1.2 branch extension: see [nDPI integration and recent history](ndpi.md)
+> for the pinned dependency, lifecycle, additive schema, upgrade/rollback,
+> privacy boundaries and acceptance procedure. Earlier acceptance records
+> describe their named release, not validation of the new classifier.
+
 ## Supported packet path
 
 The application observes the private Ethernet interface of an IPv4 gateway:
@@ -40,7 +45,9 @@ It emits only:
 - IPv4 total length;
 - plaintext DNS A answers Scapy can decode.
 
-No payload is retained after normalization.
+Normalized metadata contains no payload. When classification is enabled, the
+capture callback separately passes transient IPv4 bytes to the classifier;
+DCNMC retains no packet bytes. See [the native boundary](ndpi.md).
 
 ## Attribution and direction
 
@@ -80,7 +87,8 @@ not canonical identity.
 
 At startup the tracker loads persisted identity/address history. Live traffic
 counters, rates, DNS context, destinations, and flows remain in memory and
-restart at zero.
+restart at zero. v1.2 completed flow summaries are persisted separately in
+bounded `flow_history`; they do not repopulate live counters.
 
 When `[dhcp].enabled` is true, a background worker polls the configured dnsmasq
 lease file. Malformed, non-IPv4, invalid-MAC, gateway, and out-of-subnet rows are

@@ -9,7 +9,7 @@ from threading import Event, RLock, Thread
 from typing import Any
 
 from .capture import CaptureResult, PacketSource
-from .packet import normalize_packet
+from .packet import normalize_packet, outer_ipv4_layer
 from .tracker import TrafficTracker
 
 
@@ -101,6 +101,8 @@ class MonitorService:
             dhcp.join(join_timeout)
         with self._lock:
             self._running = bool(capture and capture.is_alive())
+        if any(worker and worker.is_alive() for worker in (capture, expiry, dhcp)):
+            raise RuntimeError("monitor worker did not stop; resources remain owned")
 
     def wait(self, timeout: float | None = None) -> bool:
         capture = self._capture_thread
@@ -138,12 +140,25 @@ class MonitorService:
                     self._normalization_errors += 1
                 return
             if normalized is not None:
-                self.tracker.process(normalized, event_time_mode=self.event_time_expiry)
+                # Packet bytes stay local to this callback and native processing.
+                l3 = b""
+                if self.tracker.classification_enabled:
+                    try:
+                        ip = outer_ipv4_layer(raw_packet)
+                        l3 = bytes(ip)[: normalized.ip_bytes] if ip is not None else b""
+                    except Exception:  # noqa: BLE001
+                        # The classifier reports missing input; accounting still runs.
+                        pass
+                self.tracker.process(
+                    normalized, event_time_mode=self.event_time_expiry, l3_bytes=l3
+                )
                 with self._lock:
                     self._packets_normalized += 1
 
         try:
             result: CaptureResult = self.source.run(handle, self._stop)
+            if self.event_time_expiry:
+                self.tracker.finish_classification()
             # The packet source count includes all source-delivered packets and
             # should agree with the callback count. Preserve the larger value if
             # a source reports a packet immediately around shutdown.

@@ -100,21 +100,32 @@
   </section>
 
   <section>
+    <h2>Current protocols / applications</h2>
+    <p>IP bytes in current active flows only, since each flow began. DNS context is separate evidence. Classification does not establish browser history or content consumption.</p>
+    {% if not diagnostics.classification.healthy %}<p class="notice error">Classification degraded. See <a href="/healthz">health diagnostics</a>.</p>{% endif %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>nDPI master protocol</th><th>nDPI application protocol</th><th>Active flows</th><th>IP bytes ↑ + ↓</th><th>Source</th></tr></thead>
+      <tbody>{% for service in services %}<tr><td>{{ service.master or '—' }}</td><td>{{ service.application or 'Unclassified' }}</td><td>{{ service.flows }}</td><td>{{ service.ip_bytes|bytes }}</td><td>{{ service.engine }} {{ service.version or '' }}</td></tr>{% else %}<tr><td colspan="5">No active flows.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+
+  <section>
     <div class="section-title"><h2>Active flows</h2><span>TCP/UDP metadata, not payload streams</span></div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Protocol</th><th>Remote endpoint</th><th>Status</th><th>↑ packets / bytes</th><th>↓ packets / bytes</th><th>Duration</th></tr></thead>
+        <thead><tr><th>Protocol</th><th>Remote endpoint</th><th>nDPI evidence</th><th>Status</th><th>↑ packets / bytes</th><th>↓ packets / bytes</th><th>Duration</th></tr></thead>
         <tbody>
           {% for flow in device.active_flows %}
             <tr>
               <td><a href="{{ url_for('flow_detail', device_identifier=device.device_id, flow_id=flow.flow_id) }}">{{ flow.protocol }}</a></td>
               <td>{{ flow.remote_ip }}:{{ flow.remote_port }}<small>observed client IP: {{ flow.device_ip }}</small>{% if flow.dns_name %}<small>observed DNS: {{ flow.dns_name }}</small>{% endif %}</td>
+              <td>{% include "classification.html" %}</td>
               <td><span class="tag">{{ flow.status }}</span></td>
               <td>{{ flow.upload_packets }} / {{ flow.upload_bytes|bytes }}</td>
               <td>{{ flow.download_packets }} / {{ flow.download_bytes|bytes }}</td>
               <td>{{ flow.duration_seconds|duration }}</td>
             </tr>
-          {% else %}<tr><td colspan="6">No active TCP/UDP flows.</td></tr>{% endfor %}
+          {% else %}<tr><td colspan="7">No active TCP/UDP flows.</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -144,4 +155,20 @@
       </ul>
     </section>
   {% endif %}
+  <section>
+    <h2>Persistent completed flow history</h2>
+    {% if diagnostics.history.enabled %}
+      <p>Latest 100 completed summaries for this device. Global retention: {{ diagnostics.history.retention_days }} days / {{ diagnostics.history.max_rows }} rows. Survives restart; live counters above reset.</p>
+      {% if not diagnostics.history.healthy %}<p class="notice error">History storage degraded; summaries may be missing.</p>{% endif %}
+      <div class="table-wrap"><table>
+      <thead><tr><th>Last seen / reason</th><th>Observed endpoints</th><th>DNS context</th><th>nDPI evidence</th><th>↑ / ↓ IP bytes</th></tr></thead>
+      <tbody>{% for flow in history %}<tr>
+      <td><a href="{{ url_for('history_detail', device_id=device.device_id, history_id=flow.history_id) }}">{{ flow.last_seen|timestamp }}</a><small>{{ flow.status }}</small></td>
+      <td>{{ flow.protocol }} {{ flow.remote_ip }}:{{ flow.remote_port }}<small>client {{ flow.device_ip }}:{{ flow.device_port }}</small></td>
+      <td>{{ flow.dns_name or 'unavailable' }}</td><td>{% include "classification.html" %}</td>
+      <td>{{ flow.upload_bytes|bytes }} / {{ flow.download_bytes|bytes }}</td>
+      </tr>{% else %}<tr><td colspan="5">No persisted completed flows.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    {% else %}<p>Persistent history disabled.</p>{% endif %}
+  </section>
 {% endblock %}

@@ -523,3 +523,78 @@ for every item are in `docs/validation.md`.
   runtime dependencies reported no broken requirements, exposed version
   `1.1.0`, included all four templates and the stylesheet, and passed installed
   `check-config` plus the reference PCAP replay.
+
+## 2026-09-08 — v1.2 classification/history implementation
+
+- Confirmed clean `main` and `origin/main` at c29c706; annotated tags peel to
+  the requested v1.1.0 c29c706 and v1.0.0 5b89649. Created the explicitly named
+  `v1.2-ndpi` branch. No merge, push or release tag.
+- User's milestone supersedes original v1 exclusions for DPI and history.
+  Reviewed packet/capture, canonical flow generations, identity/policy stores,
+  service threading, CLI, templates, strict config and systemd before editing.
+- Upstream research found Ubuntu 26.04 ARM64 package 4.2-2.1build2, nDPI 6.0
+  licensing changes, and nDPI 5.0's public explicit classification-state API.
+  Selected 5.0 commit 375f99ef9fb4999d778b57bbeece171b3fa9fba6, LGPL-3.0-or-later
+  library/header grants; original MIT C shim dynamically links the external
+  library. No upstream implementation is vendored. Notices/license texts and
+  reproducible build scripts are included; wheel remains native-independent.
+- Classifier calls are localized; tracker owns all canonical lifecycle events.
+  Native structs remain opaque to Python. Added bounds, ABI checks, metadata
+  suppression, error redaction, explicit unhealthy degradation and cleanup.
+  Replay EOF frees native states while preserving the existing last-packet
+  active-flow semantics. No packet bytes enter normalized/flow/history models.
+- Added bounded SQLite completed summaries with per-session upserts. Late TCP
+  teardown packets update one persisted row. Existing v1.1 identity/policy
+  tables are untouched. Active DNS keeps its existing expiry semantics; completed
+  evidence snapshots preserve the last packet-correlated answer and timestamp.
+- Device UI displays separate DNS/nDPI evidence, current active protocol/app
+  aggregates and persistent recent summaries. No classification-derived policy.
+- Added strict classification/history configuration and detailed upgrade,
+  rollback, license, privacy, retention and acceptance documentation. Package
+  is 1.2.0.dev0. Systemd gains LimitCORE=0 without wider permissions.
+- **Unit/fixture/local integration:** 123 tests passed with 2 native tests
+  pending the real library build (125 discovered). Existing 112 tests preserved;
+  new tests cover classifier lifecycle/failure, history migration/retention,
+  original flow IP across identity changes, policy preservation, and evidence UI.
+  Ruff checks passed. Initial test invocation accidentally imported a stale
+  installed v1.0 package; discarded as evidence and reran with PYTHONPATH=src.
+  Existing virtualenv file imports stalled; a fresh temporary environment with
+  declared dependencies runs the suite. No host network configuration changed.
+- **Gateway read-only inspection:** SSH nmc-gateway reachable; Ubuntu 26.04 LTS
+  aarch64, service active, health ok, physical WAN default via 192.168.70.1 on
+  enxc8a362bdedc6; LAN 10.0.10.0/24 on enx6c1ff7eb5071; management enp2s0 has no
+  Internet default. Native package absent. Gateway table names `ip nat` and
+  `inet dcnmc` observed. No native/live v1.2 claim follows from these checks.
+- Approval review rejected a full config dump; used selected non-secret service
+  metadata instead. Review separately rejected gateway backup/package changes
+  despite the pasted authorization, so requested explicit confirmation and
+  continued local work. No gateway mutation has occurred at this checkpoint.
+
+### v1.2 local native validation completion
+
+- Built the real pinned nDPI library on macOS ARM64 using temporary GNU build
+  tools. Tested library revision `5.0.0-1-375f99e`, native struct size 1,208
+  bytes. No native code bundled in the wheel and no Mac networking changed.
+- **Fixture/PCAP replay:** native HTTP and DNS classified at confidence DPI;
+  synthetic high-port UDP stayed Unknown. Repeated snapshots matched exactly;
+  native states reached zero at EOF. Upstream `ndpiReader -d -v 2` agreed on
+  names, while tcpdump independently confirmed the controlled packet sequence.
+  Reader frame bytes exceed DCNMC IPv4 bytes by exactly 14 bytes per packet.
+- **Unit/local integration:** all 128 tests pass including four real-native
+  tests, 1,000 short-flow allocation/finalization cycles, real native history
+  reopen/no-payload checks, serialization-failure accounting, and all v1.1
+  regressions. Ruff, formatting, compileall, reference replay and both configs
+  pass. Actual library test caught/fixed a signedness warning; reader help
+  confirmed `-d` (not `-G`) disables guesses.
+- Reviewed the diff/new modules directly: preserved active DNS expiry,
+  eliminated disabled classifier serialization work, protected accounting from
+  transient-byte conversion failure, cleaned replay-error native resources,
+  and refused resource teardown if service workers have not stopped.
+- Built/inspected wheel and source archive; installed wheel into a separate
+  target directory and ran real-native replay. Required licenses/templates and
+  rebuild fixtures included; native libraries absent from wheel. Original MIT
+  source and external LGPL-3.0-or-later library remain separate.
+- See `docs/acceptance-v1.2-development.md` for exact evidence and remaining
+  gateway checks. Ubuntu deployment, systemd library access, physical traffic,
+  migration/restart on the real DB and gateway control regression remain
+  pending explicit confirmation after the automatic approval rejection.

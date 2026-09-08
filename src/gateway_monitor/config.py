@@ -17,7 +17,9 @@ class ConfigurationError(ValueError):
 
 
 _INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
-_TOP_LEVEL_KEYS = frozenset({"monitor", "web", "storage", "nftables", "dhcp"})
+_TOP_LEVEL_KEYS = frozenset(
+    {"monitor", "web", "storage", "nftables", "dhcp", "classification", "history"}
+)
 _MONITOR_KEYS = frozenset(
     {
         "lan_interface",
@@ -97,12 +99,29 @@ class DhcpConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ClassificationConfig:
+    enabled: bool = False
+    library_path: Path = Path("/opt/dcnmc/ndpi/lib/libdcnmc_ndpi.so")
+    max_flows: int = 4096
+    max_packets: int = 64
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryConfig:
+    enabled: bool = True
+    retention_days: int = 7
+    max_rows: int = 10000
+
+
+@dataclass(frozen=True, slots=True)
 class AppConfig:
     monitor: MonitorConfig
     web: WebConfig
     storage: StorageConfig
     nftables: NftablesConfig
     dhcp: DhcpConfig = DhcpConfig()
+    classification: ClassificationConfig = ClassificationConfig()
+    history: HistoryConfig = HistoryConfig()
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> AppConfig:
@@ -278,12 +297,61 @@ class AppConfig:
             ),
         )
 
+        classification_raw = _optional_section(raw, "classification")
+        _reject_unknown_keys(
+            classification_raw,
+            frozenset({"enabled", "library_path", "max_flows", "max_packets"}),
+            "[classification]",
+        )
+        history_raw = _optional_section(raw, "history")
+        _reject_unknown_keys(
+            history_raw,
+            frozenset({"enabled", "retention_days", "max_rows"}),
+            "[history]",
+        )
+        for name, values, default in (
+            ("classification", classification_raw, False),
+            ("history", history_raw, True),
+        ):
+            if not isinstance(values.get("enabled", default), bool):
+                raise ConfigurationError(f"{name}.enabled must be true or false")
+        library = classification_raw.get(
+            "library_path", str(ClassificationConfig().library_path)
+        )
+        if not isinstance(library, str) or not Path(library).is_absolute():
+            raise ConfigurationError("classification.library_path must be absolute")
+        classification = ClassificationConfig(
+            enabled=classification_raw.get("enabled", False),
+            library_path=Path(library),
+            max_flows=_bounded_integer(
+                classification_raw.get("max_flows", 4096),
+                "classification.max_flows",
+                65536,
+            ),
+            max_packets=_bounded_integer(
+                classification_raw.get("max_packets", 64),
+                "classification.max_packets",
+                255,
+            ),
+        )
+        history = HistoryConfig(
+            enabled=history_raw.get("enabled", True),
+            retention_days=_bounded_integer(
+                history_raw.get("retention_days", 7), "history.retention_days", 365
+            ),
+            max_rows=_bounded_integer(
+                history_raw.get("max_rows", 10000), "history.max_rows", 1000000
+            ),
+        )
+
         return cls(
             monitor=monitor,
             web=web,
             storage=storage,
             nftables=nftables,
             dhcp=dhcp,
+            classification=classification,
+            history=history,
         )
 
 
@@ -326,3 +394,10 @@ def load_config(path: str | Path) -> AppConfig:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigurationError(f"invalid TOML in {config_path}: {exc}") from exc
     return AppConfig.from_mapping(raw)
+
+
+def _bounded_integer(value: Any, name: str, maximum: int) -> int:
+    result = _positive_integer(value, name)
+    if result > maximum:
+        raise ConfigurationError(f"{name} must be at most {maximum}")
+    return result

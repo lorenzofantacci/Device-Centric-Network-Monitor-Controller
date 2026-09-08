@@ -15,10 +15,13 @@ class ArtifactTests(unittest.TestCase):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
             "project"
         ]
-        self.assertEqual(project["version"], "1.1.0")
+        self.assertEqual(project["version"], "1.2.0.dev0")
         self.assertEqual(__version__, project["version"])
         self.assertEqual(project["license"], "MIT")
-        self.assertEqual(project["license-files"], ["LICENSE"])
+        self.assertEqual(
+            project["license-files"],
+            ["LICENSE", "THIRD_PARTY_NOTICES.md", "third_party/*.txt"],
+        )
         self.assertTrue((ROOT / "LICENSE").is_file())
 
     def test_reference_fixture_hash_is_stable(self) -> None:

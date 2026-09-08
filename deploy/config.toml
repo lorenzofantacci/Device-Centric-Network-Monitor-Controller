@@ -25,3 +25,15 @@ poll_seconds = 5
 [nftables]
 enabled = true
 binary = "/usr/sbin/nft"
+
+# Optional external nDPI 5.0 host dependency; see docs/ndpi.md.
+[classification]
+enabled = false
+library_path = "/opt/dcnmc/ndpi/lib/libdcnmc_ndpi.so"
+max_flows = 4096
+max_packets = 64
+
+[history]
+enabled = true
+retention_days = 7
+max_rows = 10000
