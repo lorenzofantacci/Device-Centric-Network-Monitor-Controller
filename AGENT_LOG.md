@@ -484,10 +484,42 @@ for every item are in `docs/validation.md`.
 - **Safety:** no live capture, `nft`, `sudo`, systemd, route, interface,
   firewall, dnsmasq, VMware, or Mac host networking command was run.
 
-### Required external validation
+### External validation status
 
-- Repeat the v1.1 section of `docs/validation.md` on the Ubuntu physical gateway:
-  verify lease-file readability by the dynamic service user, one-row rendering
-  for `d2:e9:27:49:d7:85` across `10.0.10.11 -> 10.0.10.139`, traffic evidence,
-  logical block movement in nftables, independent client isolation, and
-  identity survival across service/gateway restart.
+- This validation was outstanding at the implementation checkpoint and was
+  subsequently completed successfully on the real Ubuntu gateway. The release
+  evidence is recorded in `docs/acceptance-v1.1.0.md`.
+
+## 2026-09-08 — v1.1.0 release finalization
+
+- Recorded the supplied privileged physical identity acceptance without
+  inferring a run timestamp or retaining the handset's raw private MAC. The
+  additive migration, constrained DynamicUser service, live dnsmasq lease
+  access, three-address identity continuity, UI/history and original-flow-IP
+  evidence, block movement, unblock recovery, restart persistence, and DHCP
+  cleanup are marked passed in `docs/acceptance-v1.1.0.md`.
+- Updated the README, repeatable validation guide, physical deployment record,
+  and prior milestone status so none presents v1.1 physical identity validation
+  as outstanding. No product code, networking configuration, or nftables
+  architecture changed.
+- **Unit/fixture/local integration:** `PYTHONPATH=src .venv/bin/python -m
+  unittest discover -s tests -v` passed all 112 tests.
+- **Static and compile:** `.venv/bin/ruff check src tests tools`,
+  `.venv/bin/ruff format --check src tests tools`, `PYTHONPATH=src
+  .venv/bin/python -m compileall -q src tests tools`, and `git diff --check`
+  passed. Ruff reported 23 files already formatted.
+- **Configuration:** both `config.example.toml` and `deploy/config.toml` passed
+  `dcnmc check-config` with the current source selected through `PYTHONPATH=src`.
+- **Fixture/PCAP replay:** the reference replay completed with 12 packets, two
+  logical devices, three active flows, zero normalization errors, and zero
+  ignored packets. Its SHA-256 remained
+  `3c9d87fb242880f3db8b204f8240728aeed24def77827473c3de29ae96d41678`.
+- **Packaging:** installed the standard `build` frontend and the declared
+  `setuptools>=77` backend only in a temporary build environment, then built
+  `dist/device_centric_network_monitor-1.1.0-py3-none-any.whl`. SHA-256:
+  `ef5855a55c0dd057cde16b069bb173520f0b116f496bbd13a8ca4897026a7128`.
+  Archive integrity passed; metadata reports version `1.1.0`, Python `>=3.11`,
+  MIT, and a pure-Python `py3-none-any` wheel. An isolated install with declared
+  runtime dependencies reported no broken requirements, exposed version
+  `1.1.0`, included all four templates and the stylesheet, and passed installed
+  `check-config` plus the reference PCAP replay.

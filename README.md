@@ -5,9 +5,16 @@ client traffic on a Linux gateway.
 
 ## Status
 
-The v1.1 identity milestone is implemented locally. The application now keeps
-persistent logical devices, MAC and DHCP-hostname observations, and current and
-historical IPv4 address evidence. Traffic remains metadata-only and in memory.
+The v1.1 identity milestone is complete. The application now keeps persistent
+logical devices, MAC and DHCP-hostname observations, and current and historical
+IPv4 address evidence. Traffic remains metadata-only and in memory.
+
+**Privileged physical v1.1 acceptance passed** on the real Ubuntu gateway.
+Additive migration, constrained systemd operation, dnsmasq lease access,
+identity continuity through DHCP address changes, flow-address evidence,
+logical policy movement, unblock recovery, and restart persistence all passed.
+See the concise
+[`v1.1 physical acceptance record`](docs/acceptance-v1.1.0.md).
 
 **Privileged Linux-gateway validation passed on 2026-09-03** in the documented
 Ubuntu 26.04 LTS ARM three-VM lab. Live AF_PACKET capture, exact tshark
@@ -166,18 +173,22 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
   unhealthy until a later successful reconciliation.
 - Disabling the controller does not inspect or remove a table left by an earlier
   enabled run; the UI reports kernel enforcement state as unknown.
-- The local test suite cannot prove Linux privileges, routing/NAT persistence,
-  nftables hook interaction, dnsmasq file permissions, or physical address-change
-  behavior.
+- The local test suite alone cannot prove Linux privileges, routing/NAT
+  persistence, nftables hook interaction, dnsmasq file permissions, or physical
+  address-change behavior; the documented privileged acceptance runs cover
+  those release claims for the tested gateways.
 
-The proven physical layout and v1.1 acceptance procedure are documented in
+The proven physical layout and repeatable v1.1 acceptance procedure are
+documented in
 [`docs/physical-deployment.md`](docs/physical-deployment.md) and
 [`docs/validation.md`](docs/validation.md).
 
 The repeatable acceptance procedure is in
 [`docs/validation.md`](docs/validation.md); the exact completed run and its
 environment-specific evidence are recorded in
-[`docs/acceptance-2026-09-03.md`](docs/acceptance-2026-09-03.md).
+[`docs/acceptance-2026-09-03.md`](docs/acceptance-2026-09-03.md). The completed
+v1.1 identity acceptance is recorded separately in
+[`docs/acceptance-v1.1.0.md`](docs/acceptance-v1.1.0.md).
 
 ## License
 

@@ -22,15 +22,14 @@ QUIC, DNS, and HTTP traffic. Device blocking was behaviorally confirmed on a
 real iPhone and recovered after unblock. Reboot persistence was also confirmed
 for the v1 datapath.
 
-The identity regression that motivated v1.1 was the same observed MAC
-`d2:e9:27:49:d7:85` moving from manually assigned `10.0.10.11` to dnsmasq lease
-`10.0.10.139`. The v1.1 acceptance target is one logical device with `.139`
-current and `.11` retained as historical address evidence.
-
-Example current leases also included:
-
-- `78:31:c1:e7:d8:4d`, `10.0.10.136`, DHCP hostname `Fantaccis-iMac`;
-- `0c:b6:d2:92:9e:f2`, `10.0.10.122`, DHCP hostname `COVR-2200`.
+The v1.1 identity acceptance passed on this physical path. One test handset,
+retaining the same observed private MAC, moved through `10.0.10.140`,
+`10.0.10.141`, and `10.0.10.142`. DCNMC kept one logical device, made the newest
+address current, retained the earlier addresses as history, preserved the
+client IP present on each flow, and moved a logical block to the new current
+address. Connectivity remained blocked after the transition and recovered on
+unblock. Identity/history and normal operation survived restart. See
+[`acceptance-v1.1.0.md`](acceptance-v1.1.0.md).
 
 DHCP hostnames are client-supplied observations. MAC addresses can be private
 or change over time. Neither is presented as an infallible global identity.
