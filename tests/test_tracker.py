@@ -40,6 +40,15 @@ def packet(
     dst_mac: str | None = "02:00:00:00:00:01",
     dns: tuple[DnsAnswer, ...] = (),
 ) -> NormalizedPacket:
+    src_is_client = src.startswith("10.0.10.") and src != "10.0.10.1"
+    dst_is_client = dst.startswith("10.0.10.") and dst != "10.0.10.1"
+    if (
+        dst_is_client
+        and not src_is_client
+        and src_mac == "02:00:00:00:00:11"
+        and dst_mac == "02:00:00:00:00:01"
+    ):
+        src_mac, dst_mac = dst_mac, src_mac
     return NormalizedPacket(
         timestamp=timestamp,
         src_ip=src,

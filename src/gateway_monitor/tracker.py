@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import time
 from collections import Counter, deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from ipaddress import IPv4Address, ip_address
 from threading import RLock
 from typing import Any, Literal
 
 from .config import MonitorConfig
+from .identity import (
+    AddressObservation,
+    DeviceIdentity,
+    IdentityStore,
+    LeaseIngestResult,
+)
 from .packet import NormalizedPacket
 
 Direction = Literal["upload", "download"]
@@ -34,6 +41,7 @@ class AttributedPacket:
 @dataclass(frozen=True, slots=True)
 class FlowKey:
     protocol: str
+    device_id: int
     device_ip: str
     device_port: int
     remote_ip: str
@@ -98,10 +106,17 @@ class RateBucket:
 
 @dataclass(slots=True)
 class DeviceState:
+    device_id: int
+    stable_id: str
     ip: str
     first_seen: float
     last_seen: float
     mac: str | None = None
+    current_ip: str | None = None
+    addresses: tuple[AddressObservation, ...] = ()
+    dhcp_hostname: str | None = None
+    observed_hostnames: tuple[str, ...] = ()
+    alias: str | None = None
     upload_packets: int = 0
     download_packets: int = 0
     upload_bytes: int = 0
@@ -115,6 +130,7 @@ class DeviceState:
 @dataclass(frozen=True, slots=True)
 class FlowSnapshot:
     flow_id: int
+    device_id: int
     protocol: str
     device_ip: str
     device_port: int
@@ -149,8 +165,16 @@ class DestinationSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class DeviceSnapshot:
+    device_id: int
+    stable_id: str
     ip: str
     mac: str | None
+    current_ip: str | None
+    previous_ips: tuple[str, ...]
+    address_history: tuple[AddressObservation, ...]
+    dhcp_hostname: str | None
+    observed_hostnames: tuple[str, ...]
+    display_name: str
     first_seen: float
     last_seen: float
     upload_packets: int
@@ -237,15 +261,33 @@ def attribute_packet(
 class TrafficTracker:
     """Thread-safe live device and flow state."""
 
-    def __init__(self, config: MonitorConfig) -> None:
+    def __init__(
+        self,
+        config: MonitorConfig,
+        identity_store: IdentityStore | None = None,
+        *,
+        identity_changed: Callable[[], None] | None = None,
+    ) -> None:
         self.config = config
         self._lock = RLock()
+        self.identity_store = identity_store or IdentityStore(
+            ":memory:",
+            internal_network=config.internal_network,
+            gateway_ips=config.gateway_ips,
+        )
+        self._owns_identity_store = identity_store is None
+        self._identity_changed = identity_changed
+        # _devices retains the v1 IP lookup surface; _device_states is the
+        # authoritative one-row-per-logical-device collection.
         self._devices: dict[str, DeviceState] = {}
+        self._device_states: dict[int, DeviceState] = {}
         self._active_flows: dict[FlowKey, FlowState] = {}
         self._recent_flows: deque[FlowState] = deque(maxlen=config.recent_flow_limit)
         self._next_flow_id = 1
         self._last_packet_timestamp: float | None = None
         self.packets_ignored = 0
+        for identity in self.identity_store.devices():
+            self._sync_identity(identity)
 
     @property
     def last_packet_timestamp(self) -> float | None:
@@ -280,22 +322,46 @@ class TrafficTracker:
                 self.packets_ignored += 1
                 return None
 
-            device = self._devices.get(attributed.device_ip)
-            if device is None:
-                device = DeviceState(
-                    ip=attributed.device_ip,
-                    first_seen=packet.timestamp,
-                    last_seen=packet.timestamp,
-                    mac=attributed.device_mac,
-                )
-                self._devices[device.ip] = device
+            identity_result = self.identity_store.observe_packet(
+                attributed.device_mac, attributed.device_ip, packet.timestamp
+            )
+            if identity_result.current_address_changed:
+                for identity in self.identity_store.devices(now=packet.timestamp):
+                    self._sync_identity(identity)
+                device = self._device_states[identity_result.identity.device_id]
+            else:
+                device = self._sync_identity(identity_result.identity)
             self._update_device(device, attributed)
             # A live packet with a regressed source timestamp is still counted,
             # but its optional DNS answer must not replace newer context.
             if not timestamp_moved_backward:
                 self._update_dns(device, attributed)
-            self._update_flow(attributed)
+            self._update_flow(device, attributed)
+            if identity_result.current_address_changed and self._identity_changed:
+                self._identity_changed()
         return attributed
+
+    def ingest_dnsmasq_text(
+        self, text: str, *, now: float | None = None
+    ) -> LeaseIngestResult:
+        timestamp = time.time() if now is None else now
+        with self._lock:
+            result = self.identity_store.ingest_dnsmasq_text(text, now=timestamp)
+            for identity in self.identity_store.devices(now=timestamp):
+                self._sync_identity(identity)
+            if result.current_address_changes and self._identity_changed:
+                self._identity_changed()
+            return result
+
+    def refresh_identities(self, *, now: float | None = None) -> int:
+        timestamp = time.time() if now is None else now
+        with self._lock:
+            changes = self.identity_store.expire_leases(timestamp)
+            for identity in self.identity_store.devices(now=timestamp):
+                self._sync_identity(identity)
+            if changes and self._identity_changed:
+                self._identity_changed()
+            return changes
 
     def expire(self, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
@@ -318,7 +384,7 @@ class TrafficTracker:
                     expired.append((key, "expired"))
         for key, completion in expired:
             self._finalize(key, completion)
-        for device in self._devices.values():
+        for device in self._device_states.values():
             self._prune_rate_events(device, timestamp)
             self._prune_dns(device, timestamp)
         return len(expired)
@@ -326,9 +392,14 @@ class TrafficTracker:
     def network_snapshot(self, now: float | None = None) -> NetworkSnapshot:
         timestamp = time.time() if now is None else now
         with self._lock:
+            for identity in self.identity_store.devices(now=timestamp):
+                self._sync_identity(identity)
             devices = tuple(
                 self._device_snapshot(device, timestamp)
-                for device in sorted(self._devices.values(), key=lambda item: item.ip)
+                for device in sorted(
+                    self._device_states.values(),
+                    key=lambda item: (item.current_ip is None, item.ip),
+                )
             )
         return NetworkSnapshot(
             generated_at=timestamp,
@@ -345,27 +416,69 @@ class TrafficTracker:
         )
 
     def device_snapshot(
-        self, device_ip: str, now: float | None = None
+        self, device_identifier: str | int, now: float | None = None
     ) -> DeviceSnapshot | None:
         timestamp = time.time() if now is None else now
         with self._lock:
-            device = self._devices.get(device_ip)
+            for identity in self.identity_store.devices(now=timestamp):
+                self._sync_identity(identity)
+            device = self._lookup_device(device_identifier)
             return self._device_snapshot(device, timestamp) if device else None
 
     def flow_snapshot(
-        self, device_ip: str, flow_id: int, now: float | None = None
+        self, device_identifier: str | int, flow_id: int, now: float | None = None
     ) -> FlowSnapshot | None:
         timestamp = time.time() if now is None else now
         with self._lock:
+            device = self._lookup_device(device_identifier)
+            if device is None:
+                return None
             for flow in self._active_flows.values():
-                if flow.flow_id == flow_id and flow.key.device_ip == device_ip:
-                    device = self._devices[device_ip]
+                if flow.flow_id == flow_id and flow.key.device_id == device.device_id:
                     return self._flow_snapshot(flow, device, timestamp, active=True)
             for flow in self._recent_flows:
-                if flow.flow_id == flow_id and flow.key.device_ip == device_ip:
-                    device = self._devices[device_ip]
+                if flow.flow_id == flow_id and flow.key.device_id == device.device_id:
                     return self._flow_snapshot(flow, device, timestamp, active=False)
         return None
+
+    def _lookup_device(self, identifier: str | int) -> DeviceState | None:
+        if isinstance(identifier, int) or str(identifier).isdigit():
+            return self._device_states.get(int(identifier))
+        value = str(identifier)
+        device = self._devices.get(value)
+        if device is not None:
+            return device
+        return next(
+            (item for item in self._device_states.values() if item.stable_id == value),
+            None,
+        )
+
+    def _sync_identity(self, identity: DeviceIdentity) -> DeviceState:
+        state = self._device_states.get(identity.device_id)
+        fallback_ip = identity.current_ip or (
+            identity.addresses[0].ip if identity.addresses else "unassigned"
+        )
+        if state is None:
+            state = DeviceState(
+                device_id=identity.device_id,
+                stable_id=identity.stable_id,
+                ip=fallback_ip,
+                first_seen=identity.first_seen,
+                last_seen=identity.last_seen,
+            )
+            self._device_states[identity.device_id] = state
+        state.ip = fallback_ip
+        state.first_seen = min(state.first_seen, identity.first_seen)
+        state.last_seen = max(state.last_seen, identity.last_seen)
+        state.mac = identity.mac
+        state.current_ip = identity.current_ip
+        state.addresses = identity.addresses
+        state.dhcp_hostname = identity.dhcp_hostname
+        state.observed_hostnames = tuple(item.hostname for item in identity.hostnames)
+        state.alias = identity.alias
+        for address in identity.addresses:
+            self._devices[address.ip] = state
+        return state
 
     def _update_device(self, device: DeviceState, attributed: AttributedPacket) -> None:
         packet = attributed.packet
@@ -425,7 +538,7 @@ class TrafficTracker:
                     name=answer.name, last_seen=attributed.packet.timestamp
                 )
 
-    def _update_flow(self, attributed: AttributedPacket) -> None:
+    def _update_flow(self, device: DeviceState, attributed: AttributedPacket) -> None:
         packet = attributed.packet
         if (
             packet.protocol not in {"TCP", "UDP"}
@@ -435,6 +548,7 @@ class TrafficTracker:
             return
         key = FlowKey(
             protocol=packet.protocol,
+            device_id=device.device_id,
             device_ip=attributed.device_ip,
             device_port=attributed.device_port,
             remote_ip=attributed.remote_ip,
@@ -568,12 +682,12 @@ class TrafficTracker:
         active = [
             self._flow_snapshot(flow, device, now, active=True)
             for flow in self._active_flows.values()
-            if flow.key.device_ip == device.ip
+            if flow.key.device_id == device.device_id
         ]
         recent = [
             self._flow_snapshot(flow, device, now, active=False)
             for flow in self._recent_flows
-            if flow.key.device_ip == device.ip
+            if flow.key.device_id == device.device_id
         ]
         destinations = [
             DestinationSnapshot(
@@ -586,8 +700,24 @@ class TrafficTracker:
             for address, state in device.destinations.items()
         ]
         return DeviceSnapshot(
+            device_id=device.device_id,
+            stable_id=device.stable_id,
             ip=device.ip,
             mac=device.mac,
+            current_ip=device.current_ip,
+            previous_ips=tuple(
+                address.ip for address in device.addresses if not address.current
+            ),
+            address_history=device.addresses,
+            dhcp_hostname=device.dhcp_hostname,
+            observed_hostnames=device.observed_hostnames,
+            display_name=(
+                device.alias
+                or device.dhcp_hostname
+                or device.mac
+                or device.current_ip
+                or device.stable_id
+            ),
             first_seen=device.first_seen,
             last_seen=device.last_seen,
             upload_packets=device.upload_packets,
@@ -614,6 +744,7 @@ class TrafficTracker:
     ) -> FlowSnapshot:
         return FlowSnapshot(
             flow_id=flow.flow_id,
+            device_id=flow.key.device_id,
             protocol=flow.key.protocol,
             device_ip=flow.key.device_ip,
             device_port=flow.key.device_port,

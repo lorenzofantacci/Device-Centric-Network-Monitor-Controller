@@ -11,7 +11,7 @@ table inet dcnmc_gateway_filter {
 
         ct state invalid counter drop
         ct state established,related counter accept
-        iifname "enp26s0" oifname "enp2s0" ip saddr 10.0.10.0/24 counter accept
+        iifname "enx6c1ff7eb5071" oifname "enxc8a362bdedc6" ip saddr 10.0.10.0/24 counter accept
     }
 }
 
@@ -19,6 +19,6 @@ table ip dcnmc_gateway_nat {
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
 
-        oifname "enp2s0" ip saddr 10.0.10.0/24 counter masquerade
+        oifname "enxc8a362bdedc6" ip saddr 10.0.10.0/24 counter masquerade
     }
 }

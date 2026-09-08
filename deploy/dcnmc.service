@@ -1,8 +1,8 @@
 [Unit]
 Description=Device-centric Linux gateway monitor/controller
 Documentation=https://github.com/lorenzofantacci/Device-Centric-Network-Monitor-Controller
-After=network-online.target nftables.service
-Wants=network-online.target
+After=network-online.target nftables.service dnsmasq.service
+Wants=network-online.target dnsmasq.service
 
 [Service]
 Type=simple

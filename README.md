@@ -5,10 +5,16 @@ client traffic on a Linux gateway.
 
 ## Status
 
-The complete minimal-v1 code path is implemented. Configuration, PCAP replay,
-packet normalization, device attribution, flow tracking, aggregation, the web
-interface, SQLite policy persistence, and nftables transaction generation are
-covered by local automated tests.
+The v1.1 identity milestone is complete. The application now keeps persistent
+logical devices, MAC and DHCP-hostname observations, and current and historical
+IPv4 address evidence. Traffic remains metadata-only and in memory.
+
+**Privileged physical v1.1 acceptance passed** on the real Ubuntu gateway.
+Additive migration, constrained systemd operation, dnsmasq lease access,
+identity continuity through DHCP address changes, flow-address evidence,
+logical policy movement, unblock recovery, and restart persistence all passed.
+See the concise
+[`v1.1 physical acceptance record`](docs/acceptance-v1.1.0.md).
 
 **Privileged Linux-gateway validation passed on 2026-09-03** in the documented
 Ubuntu 26.04 LTS ARM three-VM lab. Live AF_PACKET capture, exact tshark
@@ -22,25 +28,31 @@ passed. See the
 
 - Captures Ethernet/IPv4 traffic on a configured gateway LAN interface or
   replays a PCAP through the same pipeline.
-- Attributes traffic to static-addressed LAN clients by private IP and observed
-  MAC address.
+- Attributes traffic to LAN clients by private IP and observed
+  MAC address, then groups observations by logical device without rewriting the
+  IP recorded on each flow.
+- Reads a configured dnsmasq lease file and persists DHCP-aware address and
+  hostname history in SQLite.
 - Combines both directions of a TCP or UDP conversation into a device-oriented
   flow.
 - Reports directional packets and IPv4 `ip.len` bytes, rates, endpoints, ports,
   protocol counts, top destinations, and time-bounded plaintext DNS context.
 - Serves a loopback-only network, device, and flow interface.
-- Persists whole-device and exact device/forwarded-destination IPv4
-  restrictions.
+- Persists logical whole-device and exact device/forwarded-destination IPv4
+  restrictions. Their effective nftables addresses follow the current device
+  address.
 - Reconciles those restrictions into the application-owned `inet dcnmc`
   nftables table, using an explicit ownership marker and kernel handle so a
   same-named unrelated table is preserved.
 
-It stores restriction policy, not packet payloads or traffic history.
+It stores identity observations and restriction policy, not packet payloads or
+historical traffic counters.
 
 ## Architecture
 
 ```text
-Client A/B -> gateway LAN -> capture -> normalization -> attribution
+dnsmasq leases ---------------------> persistent identity/address observations
+Client A/B -> gateway LAN -> capture -> normalization -> attribution by identity
                                               -> flow/device aggregation -> UI
 
 UI policy action -> SQLite desired state -> checked nft transaction
@@ -81,9 +93,9 @@ The supported v1 target is Ubuntu 26.04 LTS (privileged-validated on ARM64) with
 
 - one DHCP-configured WAN interface;
 - one Ethernet LAN interface with `10.0.10.1/24`;
-- static clients `10.0.10.11` and `10.0.10.12` using the gateway as their only
-  default route;
-- Python 3.11 or newer, nftables, tcpdump, and optional Wireshark/tshark;
+- dnsmasq for DHCP/DNS on the private LAN (static addresses remain supported);
+- Python 3.11 or newer, nftables, dnsmasq, tcpdump, and optional
+  Wireshark/tshark;
 - `CAP_NET_RAW` for capture and `CAP_NET_ADMIN` for nftables reconciliation.
 
 Read [`docs/installation.md`](docs/installation.md) before using the artifacts
@@ -121,20 +133,27 @@ python -m unittest discover -s tests -v
 python -m compileall -q src tests tools
 ```
 
-The tests include a committed PCAP replay, multi-device endpoint collisions,
+The tests include dnsmasq parsing, address changes/reuse, identity persistence,
+logical policy following, a committed PCAP replay, multi-device endpoint collisions,
 TCP FIN/RST and expiry, UDP expiry, DNS context, SQLite reopen, nftables failure
 paths, hostile persisted values, CSRF, health reporting, and CLI output.
 
 ## Honest limitations
 
-- IPv4 and static client addresses only.
+- IPv4 only. DHCP integration consumes dnsmasq state; DCNMC is not a DHCP
+  server.
 - TCP/UDP metadata flows, not TCP byte-stream reconstruction.
 - No IPv4 fragment reassembly, payload retention, TLS decryption, DPI,
   application identification, domain blocking, or security verdicts.
 - DNS names are opportunistic, expiring observations—not proof of which
   application produced a connection.
-- Device identity for enforcement is the configured private IPv4 address. MAC
-  addresses are observational.
+- A LAN MAC is the strongest local identity observation in this milestone, but
+  is not claimed to be permanent or globally unique. Private/randomized MACs
+  and MAC changes can intentionally appear as new logical devices.
+- Packets without a valid unicast MAC retain address evidence but cannot prove
+  identity across IP reuse. No vendor/OUI database is bundled.
+- nDPI, application/service classification, and activity inference are deferred
+  to later milestones; observed DNS remains labeled context only.
 - Destination restrictions accept only addresses outside the configured LAN;
   gateway and same-subnet destinations do not traverse the forward hook and are
   therefore rejected rather than presented as enforceable.
@@ -147,19 +166,29 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
 - Rate state uses bounded one-second buckets; a rolling-window boundary can
   include up to one additional second. Per-device destination history retains
   only the most recently observed configured number of distinct addresses.
-- One gateway process, in-memory live state, and no production throughput claim.
+- One gateway process, in-memory live traffic state, persistent identity state,
+  and no production throughput claim.
 - Desired SQLite policy is distinguished from last-confirmed applied kernel
   policy. Failed reconciliation remains visible and makes enforcement health
   unhealthy until a later successful reconciliation.
 - Disabling the controller does not inspect or remove a table left by an earlier
   enabled run; the UI reports kernel enforcement state as unknown.
-- The local test suite cannot prove Linux privileges, routing/NAT persistence,
-  nftables hook interaction, or two-VM isolation.
+- The local test suite alone cannot prove Linux privileges, routing/NAT
+  persistence, nftables hook interaction, dnsmasq file permissions, or physical
+  address-change behavior; the documented privileged acceptance runs cover
+  those release claims for the tested gateways.
+
+The proven physical layout and repeatable v1.1 acceptance procedure are
+documented in
+[`docs/physical-deployment.md`](docs/physical-deployment.md) and
+[`docs/validation.md`](docs/validation.md).
 
 The repeatable acceptance procedure is in
 [`docs/validation.md`](docs/validation.md); the exact completed run and its
 environment-specific evidence are recorded in
-[`docs/acceptance-2026-09-03.md`](docs/acceptance-2026-09-03.md).
+[`docs/acceptance-2026-09-03.md`](docs/acceptance-2026-09-03.md). The completed
+v1.1 identity acceptance is recorded separately in
+[`docs/acceptance-v1.1.0.md`](docs/acceptance-v1.1.0.md).
 
 ## License
 

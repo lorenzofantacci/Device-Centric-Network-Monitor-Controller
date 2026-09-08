@@ -17,7 +17,7 @@ class ConfigurationError(ValueError):
 
 
 _INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
-_TOP_LEVEL_KEYS = frozenset({"monitor", "web", "storage", "nftables"})
+_TOP_LEVEL_KEYS = frozenset({"monitor", "web", "storage", "nftables", "dhcp"})
 _MONITOR_KEYS = frozenset(
     {
         "lan_interface",
@@ -35,6 +35,7 @@ _MONITOR_KEYS = frozenset(
 _WEB_KEYS = frozenset({"host", "port"})
 _STORAGE_KEYS = frozenset({"database_path"})
 _NFTABLES_KEYS = frozenset({"enabled", "binary"})
+_DHCP_KEYS = frozenset({"enabled", "lease_file", "poll_seconds"})
 _RFC1918_NETWORKS = (
     IPv4Network("10.0.0.0/8"),
     IPv4Network("172.16.0.0/12"),
@@ -89,11 +90,19 @@ class NftablesConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class DhcpConfig:
+    enabled: bool = False
+    lease_file: Path = Path("/var/lib/misc/dnsmasq.leases")
+    poll_seconds: float = 5.0
+
+
+@dataclass(frozen=True, slots=True)
 class AppConfig:
     monitor: MonitorConfig
     web: WebConfig
     storage: StorageConfig
     nftables: NftablesConfig
+    dhcp: DhcpConfig = DhcpConfig()
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> AppConfig:
@@ -250,7 +259,32 @@ class AppConfig:
             )
         nftables = NftablesConfig(enabled=enabled, binary=binary)
 
-        return cls(monitor=monitor, web=web, storage=storage, nftables=nftables)
+        dhcp_raw = _optional_section(raw, "dhcp")
+        _reject_unknown_keys(dhcp_raw, _DHCP_KEYS, "[dhcp]")
+        dhcp_enabled = dhcp_raw.get("enabled", False)
+        if not isinstance(dhcp_enabled, bool):
+            raise ConfigurationError("dhcp.enabled must be true or false")
+        lease_value = dhcp_raw.get("lease_file", "/var/lib/misc/dnsmasq.leases")
+        if not isinstance(lease_value, str) or not lease_value:
+            raise ConfigurationError("dhcp.lease_file must be an absolute path")
+        lease_file = Path(lease_value)
+        if not lease_file.is_absolute():
+            raise ConfigurationError("dhcp.lease_file must be an absolute path")
+        dhcp = DhcpConfig(
+            enabled=dhcp_enabled,
+            lease_file=lease_file,
+            poll_seconds=_positive_number(
+                dhcp_raw.get("poll_seconds", 5), "dhcp.poll_seconds"
+            ),
+        )
+
+        return cls(
+            monitor=monitor,
+            web=web,
+            storage=storage,
+            nftables=nftables,
+            dhcp=dhcp,
+        )
 
 
 def _section(raw: Mapping[str, Any], name: str) -> Mapping[str, Any]:

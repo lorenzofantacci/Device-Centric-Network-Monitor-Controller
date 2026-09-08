@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "device-centric-network-monitor"
-version = "1.0.0"
+version = "1.1.0"
 description = "Minimal device-centric monitor/controller for an IPv4 Linux gateway"
 license = "MIT"
 license-files = ["LICENSE"]

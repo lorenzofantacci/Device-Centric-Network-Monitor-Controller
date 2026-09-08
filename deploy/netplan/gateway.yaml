@@ -8,10 +8,18 @@ network:
       dhcp6: false
       accept-ra: false
       link-local: []
-    enp26s0:
+      dhcp4-overrides:
+        use-routes: false
+        use-dns: false
+    enx6c1ff7eb5071:
       dhcp4: false
       dhcp6: false
       accept-ra: false
       link-local: []
       addresses:
         - 10.0.10.1/24
+    enxc8a362bdedc6:
+      dhcp4: true
+      dhcp6: false
+      accept-ra: false
+      link-local: []

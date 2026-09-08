@@ -23,6 +23,31 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.monitor.tcp_idle_timeout_seconds, 300)
         self.assertEqual(config.monitor.destination_limit, 1000)
         self.assertFalse(config.nftables.enabled)
+        self.assertFalse(config.dhcp.enabled)
+        self.assertEqual(config.dhcp.lease_file, Path("/var/lib/misc/dnsmasq.leases"))
+
+    def test_validates_dhcp_lease_integration_strictly(self) -> None:
+        configured = AppConfig.from_mapping(
+            {
+                **VALID,
+                "dhcp": {
+                    "enabled": True,
+                    "lease_file": "/run/dnsmasq/dcnmc.leases",
+                    "poll_seconds": 2,
+                },
+            }
+        )
+        self.assertTrue(configured.dhcp.enabled)
+        self.assertEqual(configured.dhcp.poll_seconds, 2)
+        for invalid in (
+            {"enabled": "yes"},
+            {"lease_file": "relative.leases"},
+            {"poll_seconds": 0},
+            {"unknown": True},
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ConfigurationError):
+                    AppConfig.from_mapping({**VALID, "dhcp": invalid})
 
     def test_loads_toml(self) -> None:
         text = """

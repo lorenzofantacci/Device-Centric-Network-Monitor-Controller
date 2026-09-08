@@ -14,6 +14,8 @@ from pathlib import Path
 from threading import RLock
 from typing import Protocol
 
+from .identity import IdentityStore
+
 NFT_FAMILY = "inet"
 NFT_TABLE = "dcnmc"
 NFT_OWNER_COMMENT = "managed-by-dcnmc-v1"
@@ -82,6 +84,8 @@ class SubprocessCommandRunner:
 class PolicySnapshot:
     blocked_devices: tuple[str, ...]
     blocked_destinations: tuple[tuple[str, str], ...]
+    blocked_logical_devices: tuple[int, ...]
+    blocked_logical_destinations: tuple[tuple[int, str], ...]
     applied_blocked_devices: tuple[str, ...] | None
     applied_blocked_destinations: tuple[tuple[str, str], ...] | None
     enforcement_available: bool
@@ -107,6 +111,24 @@ class PolicyStore:
                 CREATE TABLE IF NOT EXISTS blocked_devices (
                     device_ip TEXT PRIMARY KEY,
                     created_at REAL NOT NULL
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS blocked_logical_devices (
+                    device_id INTEGER PRIMARY KEY,
+                    created_at REAL NOT NULL
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS blocked_logical_destinations (
+                    device_id INTEGER NOT NULL,
+                    destination_ip TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    PRIMARY KEY (device_id, destination_ip)
                 )
                 """
             )
@@ -180,6 +202,69 @@ class PolicyStore:
                     WHERE device_ip = ? AND destination_ip = ?
                     """,
                     (device_ip, destination_ip),
+                )
+
+    def blocked_logical_devices(self) -> tuple[int, ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT device_id FROM blocked_logical_devices ORDER BY device_id"
+            ).fetchall()
+        return tuple(int(row[0]) for row in rows)
+
+    def blocked_logical_destinations(self) -> tuple[tuple[int, str], ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT device_id, destination_ip
+                FROM blocked_logical_destinations
+                ORDER BY device_id, destination_ip
+                """
+            ).fetchall()
+        return tuple((int(row[0]), str(row[1])) for row in rows)
+
+    def set_logical_device_blocked(
+        self,
+        device_id: int,
+        blocked: bool,
+        *,
+        remove_legacy_ip: str | None = None,
+    ) -> None:
+        with self._lock, self._connection:
+            if blocked:
+                self._connection.execute(
+                    """
+                    INSERT INTO blocked_logical_devices(device_id, created_at)
+                    VALUES (?, ?) ON CONFLICT(device_id) DO NOTHING
+                    """,
+                    (device_id, time.time()),
+                )
+            else:
+                self._connection.execute(
+                    "DELETE FROM blocked_logical_devices WHERE device_id = ?",
+                    (device_id,),
+                )
+
+    def set_logical_destination_blocked(
+        self, device_id: int, destination_ip: str, blocked: bool
+    ) -> None:
+        with self._lock, self._connection:
+            if blocked:
+                self._connection.execute(
+                    """
+                    INSERT INTO blocked_logical_destinations(
+                        device_id, destination_ip, created_at
+                    ) VALUES (?, ?, ?)
+                    ON CONFLICT(device_id, destination_ip) DO NOTHING
+                    """,
+                    (device_id, destination_ip, time.time()),
+                )
+            else:
+                self._connection.execute(
+                    """
+                    DELETE FROM blocked_logical_destinations
+                    WHERE device_id = ? AND destination_ip = ?
+                    """,
+                    (device_id, destination_ip),
                 )
 
 
@@ -380,11 +465,13 @@ class PolicyManager:
         internal_network: IPv4Network,
         gateway_ips: frozenset[IPv4Address],
         controller: NftablesController | None,
+        identity_store: IdentityStore | None = None,
     ) -> None:
         self.store = store
         self.internal_network = internal_network
         self.gateway_ips = gateway_ips
         self.controller = controller
+        self.identity_store = identity_store
         self._lock = RLock()
         self._applied_devices: tuple[str, ...] | None = None
         self._applied_destinations: tuple[tuple[str, str], ...] | None = None
@@ -397,17 +484,22 @@ class PolicyManager:
 
     def snapshot(self) -> PolicySnapshot:
         with self._lock:
-            devices = self.store.blocked_devices()
-            destinations = self.store.blocked_destinations()
+            logical_devices = self.store.blocked_logical_devices()
+            logical_destinations = self.store.blocked_logical_destinations()
+            effective_devices, effective_destinations = self._validated_desired_state()
             synchronized = (
                 self.controller is not None
                 and self._reconciliation_error is None
-                and self._applied_devices == devices
-                and self._applied_destinations == destinations
+                and self._applied_devices == effective_devices
+                and self._applied_destinations == effective_destinations
             )
             return PolicySnapshot(
-                blocked_devices=devices,
-                blocked_destinations=destinations,
+                # Preserve the v1 snapshot surface as the effective address
+                # policy while exposing logical desired state separately.
+                blocked_devices=effective_devices,
+                blocked_destinations=effective_destinations,
+                blocked_logical_devices=logical_devices,
+                blocked_logical_destinations=logical_destinations,
                 applied_blocked_devices=self._applied_devices,
                 applied_blocked_destinations=self._applied_destinations,
                 enforcement_available=self.controller is not None,
@@ -442,6 +534,15 @@ class PolicyManager:
             self.store.set_device_blocked(normalized, blocked)
             self._reconcile_persisted()
 
+    def reconcile_identity_change(self) -> None:
+        """Move logical policy enforcement when a current address changes."""
+
+        if (
+            self.store.blocked_logical_devices()
+            or self.store.blocked_logical_destinations()
+        ):
+            self.reconcile()
+
     def set_destination_blocked(
         self, device_ip: str, destination_ip: str, blocked: bool
     ) -> None:
@@ -450,6 +551,40 @@ class PolicyManager:
             device = self._validate_device(device_ip)
             destination = self._validate_destination(destination_ip)
             self.store.set_destination_blocked(device, destination, blocked)
+            self._reconcile_persisted()
+
+    def set_logical_device_blocked(
+        self,
+        device_id: int,
+        blocked: bool,
+        *,
+        remove_legacy_ip: str | None = None,
+    ) -> None:
+        with self._lock:
+            self._require_enforcement()
+            self._validate_logical_device(device_id)
+            self.store.set_logical_device_blocked(device_id, blocked)
+            if not blocked and remove_legacy_ip is not None:
+                legacy_ip = self._validate_device(remove_legacy_ip)
+                self.store.set_device_blocked(legacy_ip, False)
+            self._reconcile_persisted()
+
+    def set_logical_destination_blocked(
+        self,
+        device_id: int,
+        destination_ip: str,
+        blocked: bool,
+        *,
+        remove_legacy_ip: str | None = None,
+    ) -> None:
+        with self._lock:
+            self._require_enforcement()
+            self._validate_logical_device(device_id)
+            destination = self._validate_destination(destination_ip)
+            self.store.set_logical_destination_blocked(device_id, destination, blocked)
+            if not blocked and remove_legacy_ip is not None:
+                legacy_ip = self._validate_device(remove_legacy_ip)
+                self.store.set_destination_blocked(legacy_ip, destination, False)
             self._reconcile_persisted()
 
     def _require_enforcement(self) -> None:
@@ -469,17 +604,45 @@ class PolicyManager:
     def _validated_desired_state(
         self,
     ) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
-        devices = tuple(
+        devices = list(
             self._validate_device(device) for device in self.store.blocked_devices()
         )
-        destinations = tuple(
+        destinations = list(
             (
                 self._validate_device(device),
                 self._validate_destination(destination),
             )
             for device, destination in self.store.blocked_destinations()
         )
-        return devices, destinations
+        if self.identity_store is not None:
+            for device_id in self.store.blocked_logical_devices():
+                self._validate_logical_device(device_id)
+                devices.extend(
+                    self._validate_device(ip)
+                    for ip in self.identity_store.current_ips(device_id)
+                )
+            for device_id, destination in self.store.blocked_logical_destinations():
+                self._validate_logical_device(device_id)
+                safe_destination = self._validate_destination(destination)
+                destinations.extend(
+                    (self._validate_device(ip), safe_destination)
+                    for ip in self.identity_store.current_ips(device_id)
+                )
+        return tuple(sorted(set(devices))), tuple(sorted(set(destinations)))
+
+    def _validate_logical_device(self, device_id: int) -> None:
+        if (
+            isinstance(device_id, bool)
+            or not isinstance(device_id, int)
+            or device_id <= 0
+        ):
+            raise PolicyValidationError("logical device identifier is invalid")
+        if self.identity_store is None:
+            raise PolicyValidationError("logical device identity is unavailable")
+        try:
+            self.identity_store.device(device_id)
+        except KeyError as exc:
+            raise PolicyValidationError("logical device does not exist") from exc
 
     def _validate_device(self, value: str) -> str:
         address = _parse_ipv4(value, "device")

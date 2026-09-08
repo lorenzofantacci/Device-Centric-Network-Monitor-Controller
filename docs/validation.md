@@ -1,6 +1,59 @@
 # Validation and acceptance
 
+## v1.1 DHCP identity acceptance
+
+This acceptance passed on the real Ubuntu gateway for v1.1.0; the concise
+release evidence is in
+[`acceptance-v1.1.0.md`](acceptance-v1.1.0.md). The procedure below remains the
+repeatable acceptance test after material deployment changes. Its results are
+privileged Linux/physical evidence, not claims made by local fixtures.
+
+```bash
+sudo systemctl status dnsmasq.service dcnmc.service
+sudo cat /var/lib/misc/dnsmasq.leases
+ip neigh show dev enx6c1ff7eb5071
+curl --fail http://127.0.0.1:8080/healthz | python3 -m json.tool
+sudo tcpdump -ni enx6c1ff7eb5071 -e "host $TEST_DEVICE_IP"
+```
+
+1. Connect one Wi-Fi device through the bridged AP and confirm its active
+   dnsmasq lease, neighbor entry, observed MAC, and current IP agree.
+2. Open the DCNMC UI through the loopback SSH tunnel. Confirm exactly one
+   logical row, generate traffic, and confirm rates/counters/flows increase.
+3. Produce a controlled address change for the same MAC (or temporarily use a
+   reviewed fixture lease file in a non-production test configuration). Confirm
+   one logical device remains, the new address is current, the prior address is
+   historical, and flow detail retains the address observed on each flow.
+4. Block that logical device, change its DHCP address again, and inspect:
+
+   ```bash
+   sudo nft list set inet dcnmc blocked_devices
+   sudo nft list table inet dcnmc
+   ```
+
+   The new current IP must replace the stale IP. Independently verify forwarded
+   access fails for the blocked device and another device remains usable.
+5. Unblock, restart both services, and confirm identity/address history survives
+   while live traffic counters correctly restart from zero:
+
+   ```bash
+   sudo systemctl restart dnsmasq.service dcnmc.service
+   sudo journalctl -u dnsmasq.service -u dcnmc.service -n 200 --no-pager
+   curl --fail http://127.0.0.1:8080/healthz | python3 -m json.tool
+   ```
+
+Record the lease rows, MAC/IP transition, UI evidence, nft set contents,
+independent packet observations, and post-restart result. Do not include packet
+payloads or private data beyond what is necessary for acceptance.
+
 ## Evidence status
+
+The v1.1 identity milestone passed privileged physical acceptance on the real
+Ubuntu gateway. The additive migration, constrained service, live lease-file
+integration, identity continuity across three DHCP addresses, UI and flow
+evidence, policy movement to the current address, unblock recovery, and restart
+persistence all passed. See
+[`acceptance-v1.1.0.md`](acceptance-v1.1.0.md).
 
 As of 2026-09-03, the privileged acceptance matrix passed on the documented
 Ubuntu 26.04 LTS ARM three-VM lab. The detailed command evidence, hashes,
@@ -19,6 +72,8 @@ comparisons, baseline-firewall variance, and cleanup state are in
 | Two-client routing/NAT | Passed on Ubuntu 26.04 LTS ARM |
 | Real nftables enforcement/reboot persistence | Passed on Ubuntu 26.04 LTS ARM |
 | tcpdump/Wireshark comparison | Passed exactly on ordered live PCAP |
+| v1.1 physical identity migration and DHCP continuity | Passed on the real Ubuntu gateway |
+| v1.1 logical block following a DHCP address change | Passed on the real Ubuntu gateway |
 
 Passing local tests is necessary but does not complete the Linux acceptance
 section below.

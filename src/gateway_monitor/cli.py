@@ -15,6 +15,7 @@ from werkzeug.serving import make_server
 
 from .capture import LivePacketSource, PcapFileSource
 from .config import AppConfig, ConfigurationError, load_config
+from .identity import IdentityStore
 from .policy import NftablesController, PolicyError, PolicyManager, PolicyStore
 from .service import MonitorService
 from .tracker import TrafficTracker
@@ -71,7 +72,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"network {config.monitor.internal_network}, "
                 f"web {config.web.host}:{config.web.port}, "
                 f"nftables enforcement "
-                f"{'enabled' if config.nftables.enabled else 'disabled'}"
+                f"{'enabled' if config.nftables.enabled else 'disabled'}, "
+                f"dnsmasq leases {'enabled' if config.dhcp.enabled else 'disabled'}"
             )
             return 0
         if arguments.command == "replay":
@@ -142,6 +144,11 @@ def _serve_replay(config: AppConfig, pcap: Path) -> int:
 
 
 def _run_live(config: AppConfig) -> int:
+    identities = IdentityStore(
+        config.storage.database_path,
+        internal_network=config.monitor.internal_network,
+        gateway_ips=config.monitor.gateway_ips,
+    )
     store = PolicyStore(config.storage.database_path)
     controller = (
         NftablesController(
@@ -156,13 +163,28 @@ def _run_live(config: AppConfig) -> int:
         internal_network=config.monitor.internal_network,
         gateway_ips=config.monitor.gateway_ips,
         controller=controller,
+        identity_store=identities,
     )
     service: MonitorService | None = None
     try:
         policies.reconcile()
-        tracker = TrafficTracker(config.monitor)
+
+        def identity_changed() -> None:
+            try:
+                policies.reconcile_identity_change()
+            except PolicyError as exc:
+                LOG.error("logical-device policy reconciliation failed: %s", exc)
+
+        tracker = TrafficTracker(
+            config.monitor,
+            identities,
+            identity_changed=identity_changed,
+        )
         service = MonitorService(
-            LivePacketSource(config.monitor.lan_interface), tracker
+            LivePacketSource(config.monitor.lan_interface),
+            tracker,
+            dhcp_lease_file=(config.dhcp.lease_file if config.dhcp.enabled else None),
+            dhcp_poll_seconds=config.dhcp.poll_seconds,
         )
         service.start()
         app = create_app(
@@ -177,6 +199,7 @@ def _run_live(config: AppConfig) -> int:
         if service is not None:
             service.stop()
         store.close()
+        identities.close()
 
 
 def _tracker_now(tracker: TrafficTracker) -> float:
