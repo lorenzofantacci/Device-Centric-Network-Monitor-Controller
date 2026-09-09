@@ -118,9 +118,33 @@ unchanged. No weakening was introduced for nDPI.
 
 ## Final artifact
 
-The clean-tree wheel filename, SHA-256, metadata, archive audit, dependency
-check, isolated installation and installed replay/config results are appended
-after the release build.
+Built from clean commit `e3e332cedc94876d4fbffa33e100435341c2e8ae` with
+Python 3.12.2, build 1.6.0, setuptools 84.0.0 and wheel 0.48.0:
+
+- Wheel: `device_centric_network_monitor-1.2.0-py3-none-any.whl`, 63,810 bytes.
+- SHA-256: `46ca1ea56308e78bfb73ee190559f52c7ab3a69a37eb0ee5c8b0f683f5b62d8b`.
+- Core Metadata 2.4: name `device-centric-network-monitor`, version `1.2.0`,
+  Python `>=3.11`, `License-Expression: MIT`, dependencies `Flask>=3.0,<4` and
+  `scapy>=2.6,<3`, and the expected optional Ruff development dependency.
+- Wheel metadata: `Root-Is-Purelib: true`, tag `py3-none-any`; archive integrity
+  passed for all 27 members. All five templates, the stylesheet, project source,
+  MIT license, third-party notice and LGPL/GPL texts are present. No native
+  object, archive, shared library or upstream nDPI source is present.
+- A separately audited source archive,
+  `device_centric_network_monitor-1.2.0.tar.gz`, had SHA-256
+  `a9a3bd0b33217b5679c4138e0bf12084a65609f60437ec1cb3f13f0532a8fc56`.
+  It contains the original MIT shim, build scripts, controlled fixtures and
+  notices, but no nDPI source tree or native binary.
+
+The exact wheel installed with its declared dependencies into a new virtual
+environment. `pip check` reported no broken requirements. With the repository
+absent from its import path, both distribution and runtime versions reported
+`1.2.0`, and `gateway_monitor` loaded from the isolated `site-packages`.
+Installed-wheel strict config validation passed. Its reference replay produced
+12/12 normalized packets, zero errors/ignored packets, two devices and three
+active flows. Its controlled real-native replay reported healthy nDPI
+`5.0.0-1-375f99e`, HTTP/DNS/Unknown, separate `example.test` DNS context, zero
+failures and zero native states at EOF.
 
 ## Known limits and disposition
 
@@ -137,5 +161,5 @@ after the release build.
   long-duration retention/throughput test or production performance bound is
   claimed.
 
-Subject to the final artifact checks below, v1.2.0 is ready for the user to
-merge and tag manually. No merge, push or tag is part of this finalization.
+All release checks passed. v1.2.0 is ready for the user to merge and tag
+manually. No merge, push or tag is part of this finalization.

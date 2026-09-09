@@ -658,3 +658,55 @@ for every item are in `docs/validation.md`.
 - Added `docs/acceptance-v1.2-gateway.md`; linked current evidence from README,
   nDPI, installation, validation and physical-deployment docs; marked the older
   development acceptance checkpoint as historical. Documentation-only commit.
+
+## 2026-09-09 — v1.2.0 release finalization
+
+- Inspected the complete v1.1.0-to-v1.2 diff and performed the requested final
+  focused release review. No feature, flow, identity, persistence, policy or UI
+  architecture change was made. Set package/runtime/test metadata exactly to
+  `1.2.0` and clarified observed facts, DNS evidence, nDPI evidence, inference,
+  active state and persisted completed history.
+- Audited fresh installation and v1.1-to-v1.2 upgrade documentation. Added the
+  verified wheel path, pinned native staging steps, additive migration/rollback
+  boundaries, and a host-specific simulate-before-remove dependency-cleanup
+  procedure. Existing one-time accepted deployment helpers remain records, not
+  generic installers.
+- **Ubuntu package audit, read-only:** categorized six direct build-only inputs
+  and 42 transitive build/development additions. `ldd` showed that the service
+  adapter and pinned `libndpi.so.5` require no package from that 48-package
+  delta; the external libraries resolve only the sibling nDPI library plus
+  pre-existing libc/libm. The reference reader additionally uses pre-existing
+  system runtime libraries. Apt's dry-run proposed 23 removable development
+  packages. Removed none. Service remained active/healthy with nDPI
+  `5.0.0-1-375f99e`; no gateway state was changed.
+- **Unit/fixture/local integration and native macOS:** a fresh temporary Python
+  3.12 environment passed all 128 tests with zero skips, including four tests
+  against the real pinned adapter. Ruff lint and formatting (29 files),
+  compileall, both strict configs, Markdown links, `git diff --check`, the
+  12-packet deterministic reference replay and separate real-native tests all
+  passed.
+- Built the final wheel from clean commit `e3e332c`. Wheel
+  `device_centric_network_monitor-1.2.0-py3-none-any.whl`, SHA-256
+  `46ca1ea56308e78bfb73ee190559f52c7ab3a69a37eb0ee5c8b0f683f5b62d8b`.
+  Metadata reports 1.2.0, Python >=3.11, MIT and the two expected runtime
+  requirements. All 27 archive members passed integrity; required UI/license
+  resources are present and no native library/upstream nDPI source is bundled.
+- The final source archive has SHA-256
+  `a9a3bd0b33217b5679c4138e0bf12084a65609f60437ec1cb3f13f0532a8fc56`;
+  it contains the original MIT shim/build instructions/notices but no upstream
+  nDPI tree or native binary.
+- Installed the exact wheel with declared dependencies into a separate virtual
+  environment. `pip check`, distribution/runtime version, installed-file origin,
+  strict config and reference replay passed. Controlled installed-wheel native
+  replay produced HTTP/DNS/Unknown with separate DNS context, exact nDPI version,
+  zero failures and zero native states.
+- Audited tracked content: only the stable synthetic reference PCAP is tracked;
+  no private capture, credentials, host-user absolute path, backup/editor file,
+  build output, native binary or temporary build junk is tracked. `build/`,
+  `dist/` and egg-info remain ignored. The systemd diff only adds `LimitCORE=0`
+  and its privacy comment; no prior hardening or capability bound was weakened.
+- Added `docs/acceptance-v1.2.0.md`. Privileged gateway and physical-client
+  evidence remains in the accepted gateway record and is not relabeled as local
+  validation. No new physical DHCP, rollback execution, long-duration
+  performance or application-ground-truth claim was introduced. Ready for the
+  user's manual merge/tag; no merge, push or tag performed.
