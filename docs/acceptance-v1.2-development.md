@@ -1,7 +1,9 @@
 # v1.2 development validation — 2026-09-08
 
-**Status: implementation and local native validation complete; privileged Ubuntu
-v1.2 deployment/acceptance pending approval. Not a release acceptance record.**
+**Historical checkpoint:** implementation and local native validation were
+complete on 2026-09-08. Subsequent explicit authorization enabled the completed
+[Ubuntu gateway acceptance](acceptance-v1.2-gateway.md). The pending/approval
+statements below describe this earlier checkpoint, not the current status.
 Branch `v1.2-ndpi`, based on released v1.1.0 `c29c706`.
 
 ## Unit, fixture/PCAP replay and local integration

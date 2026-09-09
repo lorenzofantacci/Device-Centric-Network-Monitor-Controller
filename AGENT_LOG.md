@@ -598,3 +598,63 @@ for every item are in `docs/validation.md`.
   gateway checks. Ubuntu deployment, systemd library access, physical traffic,
   migration/restart on the real DB and gateway control regression remain
   pending explicit confirmation after the automatic approval rejection.
+
+### 2026-09-08–09 — v1.2 authorized Ubuntu gateway acceptance
+
+- The user's explicit gateway authorization superseded the earlier approval
+  checkpoint. Preserved runnable v1.1 source/venv, config/unit/drop-ins,
+  dnsmasq config, online and stopped-writer SQLite backups, packages/routes/
+  nftables/health in `/var/backups/dcnmc-v1.2/20260908T174653Z` before deployment.
+- **Privileged Linux gateway validation:** installed pinned nDPI 5.0 commit
+  `375f99ef9fb4999d778b57bbeece171b3fa9fba6`, reporting
+  `5.0.0-1-375f99e`, under `/opt/dcnmc/ndpi` on Ubuntu 26.04 ARM64.
+  Added 48 build/development packages and updated libbz2; git, Python venv and
+  tshark were already present. Exact delta retained privately. Existing service
+  sandbox works; added only `LimitCORE=0`. No Mac/AP/router/topology changes.
+- Deployed wheel/source from `00eb4e7` without Python dependency changes.
+  **Unit/fixture/local integration on Ubuntu:** 128 tests passed, no skips,
+  native-enabled, plus Ruff lint/format. Real nDPI synthetic HTTP/DNS/Unknown
+  fixture and upstream reader comparison passed again on ARM64 Linux.
+- Actual additive migration retained all original identity/address/hostname
+  evidence and four empty policy tables. The additional live device has a new
+  MAC absent from the backup, not a lost/replaced original identity. All 2,379
+  completed rows survived a graceful production restart identically. A logical
+  destination policy survived restart at the phone's current DHCP IP and was
+  removed afterward. Historical detail HTTP rendering passed after restart.
+- Real TLS/Apple, TLS/Dropbox, DNS, QUIC/Apple/iCloud/Instagram and generic QUIC
+  appeared alongside honest Unknown results. DNS/native evidence remained
+  separate. Pre-restart service normalized 303,654 packets with no errors,
+  classifier failures/capacity skips or automatic restarts.
+- **Privileged isolated Linux kernel controls:** exact destination and whole
+  device blocking, unblock, SQLite reopen, controlled lease `.11 -> .12`,
+  foreign-table rejection and unrelated-table preservation all passed.
+  This was an isolated lease observation, not a physical DHCP negotiation.
+- **Privileged physical controls:** current phone `10.0.10.142`, logical ID 1;
+  LAN/WAN matching before/block/after was 91/91, 907/0, 564/564 packets.
+  nft drop counters increased 1,002 during block; replies resumed after unblock.
+  Used spontaneous traffic; no human-confirmed YouTube claim. All temporary
+  policies removed; NAT structure/handles and default route preserved.
+- **Physical PCAP + replay/local integration:** 5,961 packets, no tcpdump drops;
+  protocol-group counts for 93 TCP/UDP flows agree with pinned ndpiReader. Reader's
+  five extra ICMP flow groups are outside DCNMC's flow reconstruction scope.
+  Discovered 46 backwards timestamps in the physical PCAP: existing event-time
+  replay skips these, while live processing retains them with clock clamping.
+  Independent tshark totals match each mode exactly. No application fix needed.
+- Corrected acceptance-helper assumptions (policy timestamp columns, tshark
+  outer/quoted fields and protected file access, event-time filtering, native
+  constructor arguments). Recorded the limitations rather than hiding the
+  intermediate mismatches. No implementation code was changed in acceptance.
+- Final health good: 28,304 post-restart packets, zero normalization/classifier
+  errors/capacity skips, storage healthy, enforcement synchronized, no service
+  journal warnings in the deployment interval. All 2,950 history rows matched
+  explicit metadata/classification schemas; SQLite integrity OK, no BLOB
+  columns. Removed private live/control PCAPs and verbose live reader output;
+  retained minimal evidence and executed helpers in the root-only backup.
+- Rollback preflight verified runnable v1.1 dependencies/config and intact DBs,
+  source/unit backups and script guards. Full restoration was not executed;
+  rollback returns to cutover state. No performance-scale/long-retention soak
+  or encrypted-app ground-truth claim. Ready for release finalization with
+  these recorded limits; no further physical action needed, no merge/tag.
+- Added `docs/acceptance-v1.2-gateway.md`; linked current evidence from README,
+  nDPI, installation, validation and physical-deployment docs; marked the older
+  development acceptance checkpoint as historical. Documentation-only commit.

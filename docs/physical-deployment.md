@@ -1,5 +1,8 @@
 # Proven physical gateway topology
 
+> v1.2 Ubuntu ARM64 migration, live classification, restart and control checks
+> passed: [gateway acceptance and limitations](acceptance-v1.2-gateway.md).
+>
 > v1.2 branch extension: see [nDPI integration and recent history](ndpi.md)
 > for the pinned dependency, lifecycle, additive schema, upgrade/rollback,
 > privacy boundaries and acceptance procedure. Earlier acceptance records

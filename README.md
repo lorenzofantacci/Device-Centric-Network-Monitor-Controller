@@ -8,7 +8,10 @@ client traffic on a Linux gateway.
 The `v1.2-ndpi` branch adds optional pinned nDPI 5.0 protocol/application
 evidence and bounded persistent completed-flow summaries. See
 [configuration, dependency, privacy and acceptance details](docs/ndpi.md).
-See the [v1.2 development validation record](docs/acceptance-v1.2-development.md).
+**Ubuntu 26.04 ARM64 gateway acceptance passed.** See the
+[gateway acceptance record](docs/acceptance-v1.2-gateway.md) for live nDPI,
+real-database migration/restart, physical block/unblock, packet comparisons
+and rollback evidence, including the limits of each check.
 This is an implementation branch; the v1.1 release evidence below remains
 specific to that release.
 

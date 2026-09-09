@@ -2,8 +2,10 @@
 
 This branch adds optional protocol/application evidence and bounded completed
 flow summaries. It does not change device identity or exact-IP policy semantics.
-Verified results and pending gateway checks are recorded in
-[development acceptance](acceptance-v1.2-development.md).
+Verified Ubuntu ARM64 deployment, migration/restart, physical traffic and
+control results are recorded in [gateway acceptance](acceptance-v1.2-gateway.md).
+The earlier [development checkpoint](acceptance-v1.2-development.md) records
+local tests and packaging validation.
 The release baseline is v1.1.0; this branch is not a v1.2 release tag.
 
 ## Dependency decision
