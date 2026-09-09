@@ -134,11 +134,21 @@ def create_app(
             blocked_destinations=blocked_destinations,
             applied_device_blocked=applied_device_blocked,
             applied_blocked_destinations=applied_blocked_destinations,
+            history=tracker.history.recent(device_id) if tracker.history else (),
+            diagnostics=tracker.diagnostics(),
+            services=_services(device.active_flows),
         )
 
     @app.get("/devices/<device_identifier>/flows/<int:flow_id>")
     def flow_detail(device_identifier: str, flow_id: int):
         flow = tracker.flow_snapshot(device_identifier, flow_id, now=provide_now())
+        if flow is None:
+            abort(404)
+        return render_template("flow.html", flow=flow)
+
+    @app.get("/devices/<int:device_id>/history/<int:history_id>")
+    def history_detail(device_id: int, history_id: int):
+        flow = tracker.history.get(device_id, history_id) if tracker.history else None
         if flow is None:
             abort(404)
         return render_template("flow.html", flow=flow)
@@ -200,6 +210,7 @@ def create_app(
     @app.get("/healthz")
     def health():
         status = dict(provide_status())
+        status.update(tracker.diagnostics())
         snapshot = tracker.network_snapshot(now=provide_now())
         policy = policies.snapshot()
         status.update(
@@ -213,7 +224,9 @@ def create_app(
             }
         )
         healthy = (
-            not status.get("fatal_error")
+            status["classification"]["healthy"]
+            and status["history"]["healthy"]
+            and not status.get("fatal_error")
             and not status.get("dhcp_error")
             and (not policy.enforcement_available or policy.enforcement_synchronized)
         )
@@ -228,3 +241,28 @@ def _require_csrf(app: Flask) -> None:
     expected = str(app.config["CSRF_TOKEN"])
     if not submitted or not secrets.compare_digest(submitted, expected):
         abort(400, "invalid CSRF token")
+
+
+def _services(flows) -> list[dict]:
+    """Disjoint aggregation of active flows, grouped by both native protocols."""
+    groups = {}
+    for flow in flows:
+        value = flow.classification
+        key = (
+            value.engine,
+            value.version,
+            value.master_protocol,
+            value.application_protocol,
+        )
+        if key not in groups:
+            groups[key] = {
+                "engine": value.engine,
+                "version": value.version,
+                "master": value.master_protocol,
+                "application": value.application_protocol,
+                "flows": 0,
+                "ip_bytes": 0,
+            }
+        groups[key]["flows"] += 1
+        groups[key]["ip_bytes"] += flow.upload_bytes + flow.download_bytes
+    return sorted(groups.values(), key=lambda item: -item["ip_bytes"])

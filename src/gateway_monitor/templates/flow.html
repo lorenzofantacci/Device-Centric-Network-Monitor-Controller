@@ -5,7 +5,9 @@
   <h1>{{ flow.protocol }} flow #{{ flow.flow_id }}</h1>
   <p class="endpoint"><strong>{{ flow.device_ip }}:{{ flow.device_port }}</strong> ↔ <strong>{{ flow.remote_ip }}:{{ flow.remote_port }}</strong></p>
   <p>The client IP above is the address observed for this flow and is not rewritten when the logical device later changes address.</p>
-  {% if flow.dns_name %}<p>Observed DNS context: <strong>{{ flow.dns_name }}</strong>. This is correlation, not application identity.</p>{% endif %}
+  {% if flow.dns_name %}<p>Observed DNS context: <strong>{{ flow.dns_name }}</strong>. This is correlation, not application identity.{% if flow.dns_observed_at is not none %} DNS answer observed {{ flow.dns_observed_at|timestamp }}.{% endif %}</p>{% endif %}
+  <section><h2>Protocol / application evidence</h2>{% include "classification.html" %}
+  <p>Classification is protocol evidence, not exact browsing history. Encrypted traffic, ECH, VPNs, relays and shared CDNs can prevent or limit identification.</p></section>
   <dl class="details">
     <div><dt>Status</dt><dd>{{ flow.status }}{% if not flow.active %} (historical){% endif %}</dd></div>
     <div><dt>First seen</dt><dd>{{ flow.first_seen|timestamp }}</dd></div>

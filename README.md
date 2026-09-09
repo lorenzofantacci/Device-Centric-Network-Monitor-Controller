@@ -5,9 +5,23 @@ client traffic on a Linux gateway.
 
 ## Status
 
+Version 1.2.0 adds optional pinned nDPI 5.0 protocol/application evidence and
+bounded persistent completed-flow summaries. See
+[configuration, dependency, privacy and acceptance details](docs/ndpi.md).
+**Ubuntu 26.04 ARM64 gateway acceptance passed.** See the
+[gateway acceptance record](docs/acceptance-v1.2-gateway.md) for live nDPI,
+real-database migration/restart, physical block/unblock, packet comparisons
+and rollback evidence, including the limits of each check.
+The [v1.2.0 release record](docs/acceptance-v1.2.0.md) separates final local,
+native macOS, privileged gateway and physical-client evidence. The branch is
+ready for its manual merge and tag; no release tag is claimed here. The v1.1
+evidence below remains specific to that release.
+
+
 The v1.1 identity milestone is complete. The application now keeps persistent
 logical devices, MAC and DHCP-hostname observations, and current and historical
-IPv4 address evidence. Traffic remains metadata-only and in memory.
+IPv4 address evidence. Live traffic counters remain in memory; this branch
+adds completed metadata history.
 
 **Privileged physical v1.1 acceptance passed** on the real Ubuntu gateway.
 Additive migration, constrained systemd operation, dnsmasq lease access,
@@ -35,6 +49,8 @@ passed. See the
   hostname history in SQLite.
 - Combines both directions of a TCP or UDP conversation into a device-oriented
   flow.
+- Optionally classifies each TCP/UDP flow with the pinned external nDPI engine;
+  unknown traffic stays unclassified and classification never drives policy.
 - Reports directional packets and IPv4 `ip.len` bytes, rates, endpoints, ports,
   protocol counts, top destinations, and time-bounded plaintext DNS context.
 - Serves a loopback-only network, device, and flow interface.
@@ -45,8 +61,27 @@ passed. See the
   nftables table, using an explicit ownership marker and kernel handle so a
   same-named unrelated table is preserved.
 
-It stores identity observations and restriction policy, not packet payloads or
-historical traffic counters.
+It stores identity, restriction policy and bounded completed flow/classification
+summaries. Packet payloads are never persisted. Classification is observation
+only and never drives policy.
+
+## Evidence model
+
+- **Observed network facts:** captured client/remote IPv4 addresses, ports,
+  transport, timestamps, TCP flags, and directional IPv4 byte/packet counts.
+- **DNS evidence:** opportunistic, time-bounded plaintext DNS A answers seen for
+  a device and destination. A name is context, not proof of a visit or of the
+  application that opened a flow.
+- **nDPI evidence:** the pinned external engine's protocol, application,
+  category, confidence, IDs, state, and version. These fields remain separate
+  from DNS and can remain unknown.
+- **Inference:** DCNMC does not turn DNS or nDPI labels into claims about URLs,
+  content, human intent, security, or policy decisions.
+- **Active state:** current flows, rates, counters, destinations, and expiring
+  DNS context are process memory and reset on restart.
+- **Completed history:** bounded SQLite rows snapshot completed flow metadata,
+  observed client IP, packet/byte totals, last packet-correlated DNS context,
+  and nDPI result. They survive restart but do not repopulate active state.
 
 ## Architecture
 
@@ -143,8 +178,9 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
 - IPv4 only. DHCP integration consumes dnsmasq state; DCNMC is not a DHCP
   server.
 - TCP/UDP metadata flows, not TCP byte-stream reconstruction.
-- No IPv4 fragment reassembly, payload retention, TLS decryption, DPI,
-  application identification, domain blocking, or security verdicts.
+- No IPv4 fragment reassembly, payload retention, TLS decryption, domain
+  blocking, or security verdicts. Optional nDPI classification has encrypted
+  traffic limitations and does not reconstruct browser history.
 - DNS names are opportunistic, expiring observations—not proof of which
   application produced a connection.
 - A LAN MAC is the strongest local identity observation in this milestone, but
@@ -152,8 +188,8 @@ paths, hostile persisted values, CSRF, health reporting, and CLI output.
   and MAC changes can intentionally appear as new logical devices.
 - Packets without a valid unicast MAC retain address evidence but cannot prove
   identity across IP reuse. No vendor/OUI database is bundled.
-- nDPI, application/service classification, and activity inference are deferred
-  to later milestones; observed DNS remains labeled context only.
+- Human-activity inference and classifier-driven enforcement remain deferred;
+  DNS context and nDPI protocol/application evidence are presented separately.
 - Destination restrictions accept only addresses outside the configured LAN;
   gateway and same-subnet destinations do not traverse the forward hook and are
   therefore rejected rather than presented as enforceable.
@@ -189,6 +225,8 @@ environment-specific evidence are recorded in
 [`docs/acceptance-2026-09-03.md`](docs/acceptance-2026-09-03.md). The completed
 v1.1 identity acceptance is recorded separately in
 [`docs/acceptance-v1.1.0.md`](docs/acceptance-v1.1.0.md).
+Final v1.2.0 artifact and release checks are recorded in
+[`docs/acceptance-v1.2.0.md`](docs/acceptance-v1.2.0.md).
 
 ## License
 

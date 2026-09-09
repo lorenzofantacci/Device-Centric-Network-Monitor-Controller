@@ -1,5 +1,13 @@
 # Validation and acceptance
 
+> v1.2 Ubuntu ARM64 migration, live classification, restart and control checks
+> passed: [gateway acceptance and limitations](acceptance-v1.2-gateway.md).
+>
+> v1.2 integration: see [nDPI integration and recent history](ndpi.md)
+> for the pinned dependency, lifecycle, additive schema, upgrade/rollback,
+> privacy boundaries and acceptance procedure. Earlier acceptance records
+> describe their named release, not validation of the new classifier.
+
 ## v1.1 DHCP identity acceptance
 
 This acceptance passed on the real Ubuntu gateway for v1.1.0; the concise

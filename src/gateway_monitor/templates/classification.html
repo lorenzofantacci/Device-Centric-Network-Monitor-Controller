@@ -1,0 +1,5 @@
+{% set c = flow.classification %}
+<strong>{{ c.application_protocol or c.master_protocol or 'Unclassified' }}</strong>
+<small>Master: {{ c.master_protocol or '—' }} · Application: {{ c.application_protocol or '—' }}</small>
+<small>Category: {{ c.category or 'unavailable' }} · Confidence: {{ c.confidence or 'unavailable' }}</small>
+<small>Source: {{ c.engine }} {{ c.version or '' }} · {{ c.state }}{% if c.finalized %} · inspection ended ({{ c.finalization_reason }}){% endif %}</small>

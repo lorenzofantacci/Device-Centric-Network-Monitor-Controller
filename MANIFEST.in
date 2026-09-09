@@ -1,0 +1,9 @@
+include THIRD_PARTY_NOTICES.md
+recursive-include third_party *.txt
+recursive-include native *.c
+recursive-include tools *.py *.sh
+recursive-include tests *.py *.pcap *.md
+recursive-include deploy *.toml *.service *.yaml *.nft *.conf
+include config.example.toml
+recursive-include docs *.md
+include AGENTS.md AGENT_LOG.md IMPLEMENTATION_PLAN.md
