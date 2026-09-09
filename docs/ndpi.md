@@ -1,12 +1,13 @@
 # v1.2 nDPI classification and recent history
 
-This branch adds optional protocol/application evidence and bounded completed
+Version 1.2.0 adds optional protocol/application evidence and bounded completed
 flow summaries. It does not change device identity or exact-IP policy semantics.
 Verified Ubuntu ARM64 deployment, migration/restart, physical traffic and
 control results are recorded in [gateway acceptance](acceptance-v1.2-gateway.md).
 The earlier [development checkpoint](acceptance-v1.2-development.md) records
 local tests and packaging validation.
-The release baseline is v1.1.0; this branch is not a v1.2 release tag.
+The release baseline is v1.1.0. The finalization branch is ready for a manual
+merge and v1.2.0 tag, but this document does not claim that either has occurred.
 
 ## Dependency decision
 
@@ -148,7 +149,7 @@ set unhealthy diagnostics without an unbounded retry queue. Live counters,
 active flows, rates and native states remain in memory. Avoid running multiple
 live instances against the same gateway/database.
 
-## Build, installation and v1.1 upgrade
+## Build and Ubuntu dependency boundary
 
 On Ubuntu 26.04 ARM64 (also suitable for Linux amd64 CI), as a build user:
 
@@ -163,6 +164,83 @@ DCNMC_NDPI_SHIM=/tmp/dcnmc-ndpi-install/lib/libdcnmc_ndpi.so PYTHONPATH=src pyth
 Use a Python venv with `pip install '.[dev]'` for those tests. No Scapy dependency
 was added: it was already the runtime decoder. Build tools are unnecessary in
 the running service. Keep the source pin and notices for rebuild/replacement.
+
+The accepted Ubuntu installation added 48 packages. The six requested native
+build inputs were `build-essential`, `autoconf`, `automake`, `libtool`,
+`pkg-config`, and `libpcap-dev`; the other 42 additions were their compiler,
+development-header and build-tool dependencies. `git`, `python3-venv`, and
+`tshark` were requested but already installed. `libbz2-1.0` received an ordinary
+Ubuntu security update and is not an nDPI runtime dependency. Exact package
+names and versions are recorded once in the
+[v1.2.0 release record](acceptance-v1.2.0.md#ubuntu-package-audit).
+
+Read-only `ldd` inspection on the accepted gateway found that
+`libdcnmc_ndpi.so` and `libndpi.so.5` need only the installed external library,
+glibc, and libm. None of the 48 additions is required by the running service.
+The optional `ndpiReader` reference executable additionally needs the system
+libpcap and its existing system dependencies; development headers are not
+needed after linking.
+
+For a lean host, prefer building in a disposable Ubuntu 26.04 builder and copy
+the complete `/opt/dcnmc/ndpi` prefix, including notices and pinned source/build
+records, to the gateway. If cleanup must occur in place, never copy an apt
+removal list from another host. First simulate it and inspect every proposed
+removal:
+
+```sh
+sudo apt-get -s autoremove --purge \
+  build-essential autoconf automake libtool pkg-config libpcap-dev
+```
+
+Only after the host-specific list is accepted may the same command be run
+without `-s`. Then verify `ldd` has no unresolved entries for both shared
+libraries and `ndpiReader`, run the native test, validate configuration, restart
+the service, and require healthy status:
+
+```sh
+ldd /opt/dcnmc/ndpi/lib/libdcnmc_ndpi.so
+ldd /opt/dcnmc/ndpi/lib/libndpi.so.5
+ldd /opt/dcnmc/ndpi/bin/ndpiReader
+cd /opt/dcnmc/source
+DCNMC_NDPI_SHIM=/opt/dcnmc/ndpi/lib/libdcnmc_ndpi.so \
+  PYTHONPATH=src /opt/dcnmc/venv/bin/python -m unittest \
+  tests.test_ndpi_native -v
+/opt/dcnmc/venv/bin/dcnmc check-config --config /etc/dcnmc/config.toml
+sudo systemctl restart dcnmc
+systemctl is-active dcnmc
+curl --fail http://127.0.0.1:8080/healthz
+```
+
+The release finalization did not perform this cleanup because preserving the
+accepted gateway was more important than cosmetic package minimization.
+
+## Fresh v1.2.0 install
+
+Start from the v1.2.0 source/tag and its separately supplied wheel plus SHA-256
+sidecar. Verify the wheel, build the pinned native prefix as an ordinary build
+user, and test it before installing either artifact:
+
+```sh
+sha256sum --check device_centric_network_monitor-1.2.0-py3-none-any.whl.sha256
+sh tools/build_ndpi.sh /tmp/dcnmc-ndpi-source /tmp/dcnmc-ndpi-install
+python3 tools/build_ndpi_shim.py --prefix /tmp/dcnmc-ndpi-install
+DCNMC_NDPI_SHIM=/tmp/dcnmc-ndpi-install/lib/libdcnmc_ndpi.so \
+  PYTHONPATH=src python3 -m unittest tests.test_ndpi_native -v
+sudo install -d -m 0755 /opt/dcnmc/ndpi
+sudo cp -a /tmp/dcnmc-ndpi-install/. /opt/dcnmc/ndpi/
+sudo chmod -R a+rX /opt/dcnmc/ndpi
+sudo python3 -m venv /opt/dcnmc/venv
+sudo /opt/dcnmc/venv/bin/python -m pip install \
+  ./device_centric_network_monitor-1.2.0-py3-none-any.whl
+```
+
+Continue with the reviewed config and service installation in
+[Ubuntu gateway installation](installation.md#5-install-the-application). Set
+`classification.library_path` to the installed shim, validate the exact config,
+and only then enable/start the service. Do not replace an existing native prefix
+or application directory with these fresh-install commands.
+
+## v1.1 to v1.2.0 upgrade
 
 Before upgrade, verify service health, physical WAN route and nftables ownership.
 Make a SQLite online backup of `/var/lib/dcnmc/state.db`; copy the config and

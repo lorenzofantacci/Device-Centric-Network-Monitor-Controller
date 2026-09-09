@@ -3,7 +3,7 @@
 > v1.2 Ubuntu ARM64 migration, live classification, restart and control checks
 > passed: [gateway acceptance and limitations](acceptance-v1.2-gateway.md).
 >
-> v1.2 branch extension: see [nDPI integration and recent history](ndpi.md)
+> v1.2 integration: see [nDPI integration and recent history](ndpi.md)
 > for the pinned dependency, lifecycle, additive schema, upgrade/rollback,
 > privacy boundaries and acceptance procedure. Earlier acceptance records
 > describe their named release, not validation of the new classifier.
@@ -94,15 +94,18 @@ unhealthy while packet capture continues.
 
 ## 5. Install the application
 
-From a checked-out copy of this repository on the gateway:
+From a checked-out, reviewed v1.2.0 tree on the gateway, first follow the
+[pinned native build and fresh-install procedure](ndpi.md#fresh-v120-install).
+Then install the verified v1.2.0 wheel rather than an arbitrary working tree:
 
 ```bash
 sudo apt update
 sudo apt install -y python3-venv nftables dnsmasq tcpdump tshark
 sudo install -d -m 0755 /opt/dcnmc
-sudo cp -a . /opt/dcnmc/source
+sha256sum --check device_centric_network_monitor-1.2.0-py3-none-any.whl.sha256
 sudo python3 -m venv /opt/dcnmc/venv
-sudo /opt/dcnmc/venv/bin/python -m pip install /opt/dcnmc/source
+sudo /opt/dcnmc/venv/bin/python -m pip install \
+  ./device_centric_network_monitor-1.2.0-py3-none-any.whl
 sudo install -D -m 0644 deploy/config.toml /etc/dcnmc/config.toml
 sudo install -D -m 0644 deploy/dcnmc.service \
   /etc/systemd/system/dcnmc.service
@@ -149,13 +152,16 @@ Then open `http://127.0.0.1:8080`.
 
 ## Updating or uninstalling
 
-Upgrading a v1 database is additive: startup creates identity, address,
-hostname, and logical-policy tables with `CREATE TABLE IF NOT EXISTS`. Existing
+Upgrading a v1 database through v1.2 is additive: startup creates identity,
+address, hostname, logical-policy and bounded completed-flow tables with
+`CREATE TABLE IF NOT EXISTS`. Existing
 `blocked_devices` and `blocked_destinations` rows are preserved as legacy exact
 IP policy. They are not automatically mapped to a logical device because v1
 stored no evidence proving historical IP ownership. Back up
 `/var/lib/dcnmc/state.db`, reinstall from a reviewed commit, restart, inspect
-the UI and both legacy/logical policy rows, and repeat acceptance tests.
+the UI and both legacy/logical policy rows, and repeat acceptance tests. For a
+v1.1 to v1.2 upgrade, use the exact backup, staged-native, config-addition,
+restart and rollback sequence in [the v1.2 upgrade procedure](ndpi.md#v11-to-v120-upgrade).
 
 This version recognizes its table through the exact
 `managed-by-dcnmc-v1` table comment. An unmarked `inet dcnmc` table—including a

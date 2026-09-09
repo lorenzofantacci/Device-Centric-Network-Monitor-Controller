@@ -1,6 +1,6 @@
 # Architecture and semantics
 
-> v1.2 branch extension: see [nDPI integration and recent history](ndpi.md)
+> v1.2 integration: see [nDPI integration and recent history](ndpi.md)
 > for the pinned dependency, lifecycle, additive schema, upgrade/rollback,
 > privacy boundaries and acceptance procedure. Earlier acceptance records
 > describe their named release, not validation of the new classifier.
