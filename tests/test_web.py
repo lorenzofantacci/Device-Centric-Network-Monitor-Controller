@@ -1,5 +1,6 @@
 import time
 import unittest
+from html.parser import HTMLParser
 from ipaddress import IPv4Address, IPv4Network
 
 from gateway_monitor.packet import NormalizedPacket
@@ -54,6 +55,61 @@ def policy_manager(controller) -> tuple[PolicyManager, PolicyStore]:  # type: ig
 
 
 class WebTests(unittest.TestCase):
+    def test_network_map_uses_one_snapshot_and_preserves_device_panel_controls(self):
+        tracker = populated_tracker()
+        self.addCleanup(tracker.close)
+        policies, store = policy_manager(RecordingController())
+        self.addCleanup(store.close)
+        app = create_app(tracker, policies, csrf_token="test-token")
+        client = app.test_client()
+        self.assertIn(b"data-network-map", client.get("/").data)
+        normal = client.get("/api/live").get_json()["devices"][0]
+        mapped = client.get("/api/live?view=network").get_json()["devices"][0]
+        self.assertNotIn("applications", normal)
+        self.assertEqual(mapped["applications"][0][1], "Unclassified")
+        self.assertEqual(mapped["applications"][0][2], 40)
+        self.assertEqual(mapped["restriction"], "none")
+        client.post(
+            "/devices/1/restriction", data={"_csrf": "test-token", "action": "block"}
+        )
+        mapped = client.get("/api/live?view=network").get_json()["devices"][0]
+        self.assertEqual(mapped["restriction"], "blocked")
+        panel = client.get("/devices/1?panel=1").data
+        self.assertIn(b"data-device-panel", panel)
+        self.assertIn(b"Associate records", panel)
+        self.assertIn(b"Forwarded IPv4 blocked", panel)
+        self.assertNotIn(b"live.js", panel)
+
+    def test_live_controls_have_names_and_capture_loss_has_separate_warning(self):
+        tracker = populated_tracker()
+        self.addCleanup(tracker.close)
+        policies, store = policy_manager(RecordingController())
+        self.addCleanup(store.close)
+        loss = {"start": 100, "end": 101, "offered_packets": 200, "dropped_packets": 10}
+        app = create_app(
+            tracker,
+            policies,
+            status_provider=lambda: {
+                "capture_state": "degraded",
+                "last_capture_loss": loss,
+            },
+        )
+        client = app.test_client()
+
+        class Controls(HTMLParser):
+            unnamed = []
+
+            def handle_starttag(self, tag, attrs):
+                names = dict(attrs)
+                if tag in {"input", "select"} and not {"id", "name"} & names.keys():
+                    self.unnamed.append(names)
+
+        controls = Controls()
+        controls.feed(client.get("/").get_data(as_text=True))
+        self.assertEqual(controls.unnamed, [])
+        self.assertIn(b"Capture accuracy degraded", client.get("/system").data)
+        self.assertIn(b"10 of 200", client.get("/system").data)
+
     def test_network_device_flow_and_health_views(self) -> None:
         policies, store = policy_manager(RecordingController())
         app = create_app(
@@ -92,7 +148,7 @@ class WebTests(unittest.TestCase):
             follow_redirects=True,
         )
         self.assertEqual(accepted.status_code, 200)
-        self.assertIn(b"all forwarded traffic blocked", accepted.data)
+        self.assertIn(b"Forwarded IPv4 blocked", accepted.data)
         self.assertEqual(policies.snapshot().blocked_devices, ("10.0.10.11",))
         self.assertEqual(controller.calls[-1][0], ("10.0.10.11",))
         store.close()
@@ -125,7 +181,7 @@ class WebTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"not confirmed in nftables", response.data)
-        self.assertNotIn(b"all forwarded traffic blocked", response.data)
+        self.assertNotIn(b"Forwarded IPv4 blocked", response.data)
         policy = policies.snapshot()
         self.assertEqual(policy.blocked_devices, ("10.0.10.11",))
         self.assertEqual(policy.applied_blocked_devices, ())
@@ -162,6 +218,29 @@ class WebTests(unittest.TestCase):
         response = app.test_client().get("/healthz")
         self.assertEqual(response.status_code, 503)
         self.assertFalse(response.get_json()["ok"])
+        store.close()
+
+    def test_health_reports_expiry_worker_failure(self) -> None:
+        policies, store = policy_manager(None)
+        status: dict[str, str | None] = {
+            "fatal_error": None,
+            "expiry_error": "OperationalError: database is locked",
+        }
+        app = create_app(
+            populated_tracker(),
+            policies,
+            status_provider=lambda: status,
+        )
+        response = app.test_client().get("/healthz")
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.get_json()["ok"])
+        self.assertIn("locked", response.get_json()["expiry_error"])
+
+        # The expiry worker reports recovery by clearing the error.
+        status["expiry_error"] = None
+        response = app.test_client().get("/healthz")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["ok"])
         store.close()
 
     def test_health_reports_configured_dhcp_read_failure(self) -> None:

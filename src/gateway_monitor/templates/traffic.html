@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Traffic · DCNMC{% endblock %}
+{% block content %}
+  <div class="title-row">
+    <div>
+      <h1>Traffic analysis</h1>
+      <p>Live rates, retained measurements and application activity.</p>
+    </div>
+    <a class="button secondary" href="{{ url_for('connections') }}">Connection history</a>
+  </div>
+
+  {% if service.get('fatal_error') %}
+    <div class="notice error">Capture failure: {{ service.get('fatal_error') }}</div>
+  {% endif %}
+  {% if service.get('dhcp_error') %}
+    <div class="notice error">dnsmasq lease integration failure: {{ service.get('dhcp_error') }}</div>
+  {% elif service.get('dhcp_malformed_lines') %}
+    <div class="notice warning">Ignored {{ service.get('dhcp_malformed_lines') }} malformed dnsmasq lease line(s) in the last poll; inspect the service journal.</div>
+  {% endif %}
+  <div id="policies">
+  <p class="note">Device and destination controls apply to forwarded IPv4 only. IPv6 and traffic that bypasses this gateway are outside these rules.</p>
+  {% if not policy.enforcement_available %}
+    <div class="notice warning">Monitoring only: the nftables controller is disabled. Existing <code>inet dcnmc</code> kernel rules are not inspected or removed, so kernel enforcement state is unknown.</div>
+  {% elif not policy.enforcement_synchronized %}
+    <div class="notice error">Desired policy is not confirmed in nftables: {{ policy.enforcement_error or 'reconciliation has not completed' }}.</div>
+  {% endif %}
+  </div>
+
+  <section class="metrics">
+    <div><span>Upload</span><strong>{{ network.total_upload_bytes_per_second|rate }}</strong></div>
+    <div><span>Download</span><strong>{{ network.total_download_bytes_per_second|rate }}</strong></div>
+    <div><span>Active flows</span><strong>{{ network.active_flow_count }}</strong></div>
+    <div><span>Devices</span><strong>{{ network.devices|length }}</strong></div>
+  </section>
+
+  {% include "live.html" %}
+  <div data-static-devices>
+  {% if network.devices %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Device</th><th>Current ↑</th><th>Current ↓</th><th>Total ↑ / ↓</th><th>Flows</th><th>Policy</th></tr></thead>
+        <tbody>
+          {% for device in network.devices %}
+            <tr>
+              <td><a href="{{ url_for('device_detail', device_identifier=device.device_id) }}"><strong>{{ device.display_name }}</strong></a><small>Current IP: {{ device.current_ip or 'none' }} · MAC: {{ device.mac or 'unavailable' }}{% if device.previous_ips %} · Previous: {{ device.previous_ips|join(', ') }}{% endif %}</small></td>
+              <td>{{ device.upload_bytes_per_second|rate }}</td>
+              <td>{{ device.download_bytes_per_second|rate }}</td>
+              <td>{{ device.upload_bytes|bytes }} / {{ device.download_bytes|bytes }}</td>
+              <td>{{ device.active_flow_count }}</td>
+              <td>
+                {% if not policy.enforcement_available %}
+                  <span class="tag warning">kernel state unknown</span>
+                {% elif not policy.enforcement_synchronized %}
+                  {% if device.device_id in policy.blocked_logical_devices %}<span class="tag warning">block desired · not confirmed</span>{% else %}<span class="tag warning">allow desired · not confirmed</span>{% endif %}
+                {% elif device.current_ip and device.current_ip in policy.applied_blocked_devices %}
+                  <span class="tag danger">blocked</span>
+                {% elif device.device_id in policy.blocked_logical_devices %}
+                  <span class="tag warning">block desired · no current IP</span>
+                {% else %}
+                  <span class="tag">allowed</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty">No attributable client traffic has been observed yet.</div>
+  {% endif %}
+  </div>
+{% endblock %}

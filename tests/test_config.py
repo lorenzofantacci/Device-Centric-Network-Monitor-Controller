@@ -22,9 +22,50 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(str(config.monitor.internal_network), "10.0.10.0/24")
         self.assertEqual(config.monitor.tcp_idle_timeout_seconds, 300)
         self.assertEqual(config.monitor.destination_limit, 1000)
+        self.assertEqual(config.monitor.device_capacity, 4096)
+        self.assertEqual(config.monitor.packet_current_address_seconds, 3600)
         self.assertFalse(config.nftables.enabled)
         self.assertFalse(config.dhcp.enabled)
         self.assertEqual(config.dhcp.lease_file, Path("/var/lib/misc/dnsmasq.leases"))
+
+    def test_identity_bounds_are_bounded_and_configurable(self) -> None:
+        configured = AppConfig.from_mapping(
+            {
+                **VALID,
+                "monitor": {
+                    **VALID["monitor"],
+                    "device_capacity": 8,
+                    "packet_current_address_seconds": 60,
+                },
+            }
+        )
+        self.assertEqual(configured.monitor.device_capacity, 8)
+        self.assertEqual(configured.monitor.packet_current_address_seconds, 60)
+        disabled = AppConfig.from_mapping(
+            {
+                **VALID,
+                "monitor": {
+                    **VALID["monitor"],
+                    "packet_current_address_seconds": 0,
+                },
+            }
+        )
+        self.assertEqual(disabled.monitor.packet_current_address_seconds, 0)
+        for invalid in (
+            {"device_capacity": 0},
+            {"device_capacity": "8"},
+            {"device_capacity": True},
+            {"device_capacity": -4},
+            {"packet_current_address_seconds": -1},
+            {"packet_current_address_seconds": "60"},
+            {"packet_current_address_seconds": True},
+            {"unknown_key": 1},
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ConfigurationError):
+                    AppConfig.from_mapping(
+                        {**VALID, "monitor": {**VALID["monitor"], **invalid}}
+                    )
 
     def test_validates_dhcp_lease_integration_strictly(self) -> None:
         configured = AppConfig.from_mapping(

@@ -1,66 +1,105 @@
 {% extends "base.html" %}
-{% block title %}Network · Gateway monitor{% endblock %}
+{% from "icons.html" import icon %}
+{% block title %}Network · DCNMC{% endblock %}
+{% block main_class %}network-shell{% endblock %}
 {% block content %}
-  <div class="title-row">
+<div data-network-map>
+  <div class="network-heading">
     <div>
-      <h1>Observed devices</h1>
-      <p>Traffic attributed on the configured LAN interface before NAT.</p>
+      <h1>Network map</h1>
+      <p>Explore devices observed by your gateway.</p>
     </div>
-    <a class="button secondary" href="{{ url_for('index') }}">Refresh</a>
+    {% set available = initial_service.get('capture_state') != 'unavailable' %}
+    <div class="network-totals" aria-label="Network traffic">
+      <div>{{ icon('up', 'upload-color') }}<span>Upload <strong data-net-up>{{ network.total_upload_bytes_per_second|rate if available else '—' }}</strong></span></div>
+      <div>{{ icon('down', 'download-color') }}<span>Download <strong data-net-down>{{ network.total_download_bytes_per_second|rate if available else '—' }}</strong></span></div>
+      <div>{{ icon('activity') }}<span>Active flows <strong data-net-flows>{{ network.active_flow_count if available else '—' }}</strong></span></div>
+    </div>
   </div>
-
-  {% if service.get('fatal_error') %}
-    <div class="notice error">Capture failure: {{ service.get('fatal_error') }}</div>
-  {% endif %}
-  {% if service.get('dhcp_error') %}
-    <div class="notice error">dnsmasq lease integration failure: {{ service.get('dhcp_error') }}</div>
-  {% elif service.get('dhcp_malformed_lines') %}
-    <div class="notice warning">Ignored {{ service.get('dhcp_malformed_lines') }} malformed dnsmasq lease line(s) in the last poll; inspect the service journal.</div>
-  {% endif %}
-  {% if not policy.enforcement_available %}
-    <div class="notice warning">Monitoring only: the nftables controller is disabled. Existing <code>inet dcnmc</code> kernel rules are not inspected or removed, so kernel enforcement state is unknown.</div>
-  {% elif not policy.enforcement_synchronized %}
-    <div class="notice error">Desired policy is not confirmed in nftables: {{ policy.enforcement_error or 'reconciliation has not completed' }}.</div>
-  {% endif %}
-
-  <section class="metrics">
-    <div><span>Upload</span><strong>{{ network.total_upload_bytes_per_second|rate }}</strong></div>
-    <div><span>Download</span><strong>{{ network.total_download_bytes_per_second|rate }}</strong></div>
-    <div><span>Active flows</span><strong>{{ network.active_flow_count }}</strong></div>
-    <div><span>Devices</span><strong>{{ network.devices|length }}</strong></div>
-  </section>
-
-  {% if network.devices %}
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Device</th><th>Current ↑</th><th>Current ↓</th><th>Total ↑ / ↓</th><th>Flows</th><th>Policy</th></tr></thead>
-        <tbody>
-          {% for device in network.devices %}
-            <tr>
-              <td><a href="{{ url_for('device_detail', device_identifier=device.device_id) }}"><strong>{{ device.display_name }}</strong></a><small>Current IP: {{ device.current_ip or 'none' }} · MAC: {{ device.mac or 'unavailable' }}{% if device.previous_ips %} · Previous: {{ device.previous_ips|join(', ') }}{% endif %}</small></td>
-              <td>{{ device.upload_bytes_per_second|rate }}</td>
-              <td>{{ device.download_bytes_per_second|rate }}</td>
-              <td>{{ device.upload_bytes|bytes }} / {{ device.download_bytes|bytes }}</td>
-              <td>{{ device.active_flow_count }}</td>
-              <td>
-                {% if not policy.enforcement_available %}
-                  <span class="tag warning">kernel state unknown</span>
-                {% elif not policy.enforcement_synchronized %}
-                  {% if device.device_id in policy.blocked_logical_devices %}<span class="tag warning">block desired · not confirmed</span>{% else %}<span class="tag warning">allow desired · not confirmed</span>{% endif %}
-                {% elif device.current_ip and device.current_ip in policy.applied_blocked_devices %}
-                  <span class="tag danger">blocked</span>
-                {% elif device.device_id in policy.blocked_logical_devices %}
-                  <span class="tag warning">block desired · no current IP</span>
-                {% else %}
-                  <span class="tag">allowed</span>
-                {% endif %}
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  <p class="notice warning" data-map-warning role="status" hidden></p>
+  <div class="network-workspace">
+    <section class="map-panel" aria-label="Logical network map">
+      <div class="map-tools">
+        <div class="map-label"><span class="status-dot" data-map-dot></span><span data-map-status>Connecting</span></div>
+        <div class="map-search">{{ icon('search') }}<input name="map-search" type="search" aria-label="Find a device" placeholder="Find a device" maxlength="128"></div>
+      </div>
+      <div class="topology-canvas" role="group" tabindex="0" aria-label="Network canvas. Use arrow keys to pan, plus or minus to zoom." data-map-canvas>
+        <div class="map-world" data-map-world>
+          <svg class="map-wires" width="5000" height="5000" viewBox="-2500 -2500 5000 5000" aria-hidden="true" data-wires></svg>
+          <div class="gateway-node">
+            <div class="gateway-inner">{{ icon('router') }}</div>
+            <strong>Gateway</strong>
+            <span>{% if ipv6_observation %}IPv4 + IPv6{% else %}IPv4{% endif %}</span>
+          </div>
+          <div data-map-nodes></div>
+        </div>
+        <p class="map-empty" data-map-empty hidden></p>
+      </div>
+      <div class="map-footer">
+        <div class="map-legend" aria-label="Device state legend">
+          <span><i class="status-dot active"></i> Active</span>
+          <span><i class="status-dot idle"></i> Quiet</span>
+          <span><i class="status-dot historical"></i> Historical</span>
+        </div>
+        <div class="zoom-group" aria-label="Map controls">
+          <button type="button" data-map-zoom="-1" aria-label="Zoom out">−</button>
+          <output data-zoom-level>100%</output>
+          <button type="button" data-map-zoom="1" aria-label="Zoom in">+</button>
+          <button type="button" data-fit aria-label="Fit network to view" title="Fit network">{{ icon('fit') }}</button>
+          <button type="button" data-reposition aria-pressed="false" title="Drag devices or use arrow keys on a focused node">Arrange</button>
+        </div>
+      </div>
+      <div class="device-shortcuts" data-device-shortcuts aria-label="Device shortcuts" hidden></div>
+    </section>
+    <aside class="inspector" aria-labelledby="inspector-heading">
+      <div class="inspector-head"><h2 id="inspector-heading">Device inspector</h2><span data-device-count>—</span></div>
+      <div class="inspector-empty" data-inspector-empty><span class="inspector-icon">{{ icon('device') }}</span><h3>Explore a device</h3><p>Hover or focus a node for a preview. Select it to open its details.</p></div>
+      <div class="inspector-device" data-inspector-device hidden>
+        <div class="device-preview-head"><span class="inspector-icon" data-inspector-icon></span><div><h3 data-preview-name></h3><p data-preview-ip></p></div></div>
+        <div class="preview-status"><span data-preview-state></span><span data-preview-policy></span></div>
+        <div class="preview-rates">
+          <div>{{ icon('up', 'upload-color') }}<span>Upload<strong data-preview-up>—</strong></span></div>
+          <div>{{ icon('down', 'download-color') }}<span>Download<strong data-preview-down>—</strong></span></div>
+        </div>
+        <div class="preview-plot"><svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="Recent device upload and download" data-preview-chart></svg></div>
+        <p class="preview-caption" data-preview-period></p>
+        <dl class="preview-facts">
+          <div><dt>Active flows</dt><dd data-preview-flows>—</dd></div>
+          <div><dt>Traffic in view</dt><dd data-preview-total>—</dd></div>
+          <div><dt>Last observed</dt><dd data-preview-seen>—</dd></div>
+        </dl>
+        <div class="preview-apps"><h4>Open flow applications</h4><ul data-preview-apps></ul></div>
+        <button type="button" class="inspect-button" data-open-device>Open device {{ icon('arrow') }}</button>
+      </div>
+    </aside>
+  </div>
+  <div class="map-context"><span>Logical map · links represent monitoring relationships</span><a href="{{ url_for('security') }}" data-alert-summary>Security events {{ icon('arrow') }}</a></div>
+  <section class="network-history" aria-labelledby="network-history-heading">
+    <div class="history-heading">
+      <div><h2 id="network-history-heading">Network throughput</h2><p data-map-measurement>Waiting for a measurement</p></div>
+      <div class="history-controls">
+        <label class="sr-only" for="map-window">Throughput window</label>
+        <select name="map-window" id="map-window" data-map-window><option value="120">2 minutes</option><option value="600">10 minutes</option></select>
+        <a class="text-action" href="{{ url_for('traffic_page') }}">Traffic analysis {{ icon('arrow') }}</a>
+      </div>
     </div>
-  {% else %}
-    <div class="empty">No attributable client traffic has been observed yet.</div>
-  {% endif %}
+    <div class="history-chart-wrap"><div class="chart-axis" aria-hidden="true"><span data-chart-max></span><span data-chart-zero></span></div><svg viewBox="0 0 900 125" preserveAspectRatio="none" role="img" aria-label="Live upload and download rates" data-map-chart></svg><p class="chart-empty" data-chart-empty></p></div>
+    <div class="history-foot"><span data-chart-range></span><span><i class="chart-swatch upload-color"></i> Upload <i class="chart-swatch download-color"></i> Download</span></div>
+  </section>
+  <details data-map-fallback>
+    <summary>Device directory</summary>
+    <ul>{% for device in network.devices %}<li><a href="{{ url_for('device_detail', device_identifier=device.device_id) }}">{{ device.display_name }}</a> · Current IP: {{ device.current_ip or 'unavailable' }}{% if device.previous_ips %} · Previous: {{ device.previous_ips|join(', ') }}{% endif %}</li>{% else %}<li>No attributable traffic has been observed.</li>{% endfor %}</ul>
+  </details>
+  <dialog class="device-drawer" data-device-drawer aria-labelledby="drawer-name">
+    <div class="drawer-top"><span class="inspector-icon" data-drawer-icon></span><div><h2 id="drawer-name" data-drawer-name></h2><p data-drawer-ip></p></div><button type="button" class="button secondary" data-close-drawer aria-label="Close device details">×</button></div>
+    <div class="drawer-body">
+      <div class="drawer-live"><div><h3>Live traffic</h3><p data-drawer-rates></p></div><svg viewBox="0 0 475 94" preserveAspectRatio="none" role="img" aria-label="Device throughput in the selected window" data-drawer-chart></svg></div>
+      {% if analytics_enabled %}<details class="disclosure" data-drawer-history><summary>Retained usage</summary><div class="drawer-history"><label>Time range <select name="drawer-history-window" data-drawer-history-window><option value="1h">1 hour</option><option value="24h">24 hours</option><option value="7d">7 days</option></select></label><p data-drawer-history-state role="status"></p><svg viewBox="0 0 475 94" preserveAspectRatio="none" role="img" aria-label="Retained upload and download bytes per interval" data-drawer-history-chart></svg></div></details>{% endif %}
+      <div class="drawer-actions"><a data-full-device href="{{ url_for('traffic_page') }}">Full device view {{ icon('arrow') }}</a></div>
+      <p data-panel-feedback role="status"></p>
+      <div data-panel-content></div>
+    </div>
+  </dialog>
+</div>
+<script defer src="{{ url_for('static', filename='network.js') }}"></script>
 {% endblock %}

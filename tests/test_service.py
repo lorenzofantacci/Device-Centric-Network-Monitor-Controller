@@ -1,13 +1,14 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic, sleep
 
 from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
 from scapy.utils import wrpcap
 
-from gateway_monitor.capture import PcapFileSource
+from gateway_monitor.capture import CaptureResult, PcapFileSource
 from gateway_monitor.service import MonitorService
 from gateway_monitor.tracker import TrafficTracker
 from tests.test_tracker import monitor_config
@@ -16,6 +17,32 @@ from tests.test_tracker import monitor_config
 class FailingSource:
     def run(self, handler, stop_event):  # type: ignore[no-untyped-def]
         raise OSError("capture unavailable")
+
+
+class BlockingSource:
+    def run(self, handler, stop_event):  # type: ignore[no-untyped-def]
+        stop_event.wait(5)
+        return CaptureResult(packets_seen=0, stopped=True)
+
+
+class FlakyExpiryTracker:
+    def __init__(self) -> None:
+        self.fail = True
+        self.calls = 0
+        self.refreshes = 0
+        self.succeeded = Event()
+        self.history = None
+        self.analytics = None
+
+    def expire(self) -> None:
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("expiry unavailable")
+        self.succeeded.set()
+
+    def refresh_identities(self) -> int:
+        self.refreshes += 1
+        return 0
 
 
 class ServiceTests(unittest.TestCase):
@@ -94,6 +121,39 @@ class ServiceTests(unittest.TestCase):
         status = service.status()
         self.assertFalse(status.capture_completed)
         self.assertIn("capture unavailable", status.fatal_error or "")
+
+    def test_expiry_failure_is_reported_and_worker_recovers(self) -> None:
+        tracker = FlakyExpiryTracker()
+        service = MonitorService(
+            BlockingSource(),
+            tracker,  # type: ignore[arg-type]
+            expiry_poll_seconds=0.01,
+        )
+        service.start()
+        try:
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                status = service.status()
+                if status.expiry_error and "expiry unavailable" in status.expiry_error:
+                    break
+                sleep(0.01)
+            else:
+                self.fail("expiry failure was not reported")
+            tracker.fail = False
+            self.assertTrue(tracker.succeeded.wait(1))
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                if service.status().expiry_error is None:
+                    break
+                sleep(0.01)
+            else:
+                self.fail("expiry worker did not recover")
+        finally:
+            service.stop()
+        self.assertGreaterEqual(tracker.calls, 2)
+        # Identity claim expiry (leases and packet-sourced currents) runs in
+        # the same worker and reconciles policy through its change hook.
+        self.assertGreaterEqual(tracker.refreshes, 1)
 
     def test_event_time_expiry_makes_replay_lifecycle_deterministic(self) -> None:
         packets = [

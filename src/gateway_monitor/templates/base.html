@@ -3,15 +3,35 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}Gateway monitor{% endblock %}</title>
+    <title>{% block title %}DCNMC{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   </head>
   <body>
-    <header>
-      <a class="brand" href="{{ url_for('index') }}">Device-centric gateway monitor</a>
-      <span class="scope">IPv4 · LAN metadata · IP-byte accounting</span>
+    {% from 'icons.html' import icon %}
+    {% include 'icons.html' %}
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="app-header">
+      <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">{{ icon('network') }}</span><span>DCNMC</span></a>
+      {% if not login_required or authenticated %}
+      <nav class="main-nav" aria-label="Main">
+        {% set endpoint = request.endpoint %}
+        <a href="{{ url_for('index') }}"{% if endpoint in ['index', 'device_detail'] %} aria-current="page"{% endif %}>{{ icon('network') }} Network</a>
+        <a href="{{ url_for('traffic_page') }}"{% if endpoint in ['traffic_page', 'connections'] %} aria-current="page"{% endif %}>{{ icon('traffic') }} Traffic</a>
+        <a href="{{ url_for('security') }}"{% if endpoint == 'security' %} aria-current="page"{% endif %}>{{ icon('shield') }} Security</a>
+        <a href="{{ url_for('operator_policies' if operator_available else 'policy_status') }}"{% if endpoint in ['operator_policies', 'policy_status'] %} aria-current="page"{% endif %}>{{ icon('sliders') }} Policies</a>
+      </nav>
+      <div class="app-tools">
+        <a class="health-link" href="{{ url_for('system') }}"{% if endpoint == 'system' %} aria-current="page"{% endif %}>{{ icon('activity') }} <span>System health</span></a>
+        {% if authenticated %}
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button type="submit" class="button secondary">Sign out</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
     </header>
-    <main>
+    <main id="main-content" class="{% block main_class %}{% endblock %}">
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% for category, message in messages %}
           <div class="notice {{ category }}">{{ message }}</div>

@@ -273,6 +273,28 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(tracker.device_snapshot(1, now=101).upload_packets, 2)
         history.close()
 
+    def test_live_history_keeps_completed_flows_pending_until_write_lock_releases(self):
+        import sqlite3
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "state.db"
+            history = HistoryStore(path, HistoryConfig(), defer_writes=True)
+            self.addCleanup(history.close)
+            tracker = TrafficTracker(monitor_config(), history=history)
+            self.addCleanup(tracker.close)
+            with sqlite3.connect(path) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                tracker.process(packet())
+                tracker.process(packet(101, flags="R"))
+                history.flush(101)
+                self.assertEqual(history.status()["pending"], 1)
+                self.assertFalse(history.status()["healthy"])
+                self.assertEqual(history.recent(1), ())
+            history.flush(102)
+            self.assertEqual(history.status()["pending"], 0)
+            self.assertTrue(history.status()["healthy"])
+            self.assertEqual(len(history.recent(1)), 1)
+
     def test_ui_separates_evidence_and_persistent_links(self):
         history = HistoryStore(":memory:", HistoryConfig())
         tracker = TrafficTracker(

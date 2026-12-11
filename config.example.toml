@@ -9,6 +9,16 @@ rate_window_seconds = 5
 dns_context_seconds = 300
 recent_flow_limit = 200
 destination_limit = 1000
+# Bounded identity state: the logical device table never grows past this
+# capacity. Stale devices without a current address, an active lease, or a
+# desired-policy anchor are pruned oldest-first to make room.
+device_capacity = 4096
+# A packet-sourced current address that has not been re-observed for this
+# many seconds stops being the device's current address (the address row is
+# kept as evidence). 0 disables the expiry. DHCP-leased addresses follow
+# their lease, and devices with desired policy are always exempt so a silent
+# blocked device stays blocked.
+packet_current_address_seconds = 3600
 
 [web]
 host = "127.0.0.1"

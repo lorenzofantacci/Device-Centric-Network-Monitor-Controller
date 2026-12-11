@@ -3,21 +3,40 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
+import time
 import uuid
+from collections import deque
 from pathlib import Path
-from threading import RLock
+from threading import Lock, RLock
 from typing import Any
 
 from .config import HistoryConfig
 
+LOG = logging.getLogger("dcnmc.history")
+_MAX_PENDING = 4096
+_UPSERT = """
+    INSERT INTO flow_history (session_id,flow_id,device_id,last_seen,summary)
+    VALUES (?,?,?,?,?) ON CONFLICT(session_id,flow_id) DO UPDATE SET
+    last_seen=excluded.last_seen, summary=excluded.summary
+"""
+
 
 class HistoryStore:
-    def __init__(self, path: str | Path, config: HistoryConfig) -> None:
+    def __init__(
+        self, path: str | Path, config: HistoryConfig, *, defer_writes: bool = False
+    ) -> None:
         self.config = config
         self.session = uuid.uuid4().hex
         self._lock = RLock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._defer_writes = defer_writes
+        self._pending_lock = Lock()
+        self._pending: deque[tuple] = deque()
+        self.dropped = 0
+        self._db = sqlite3.connect(
+            str(path), check_same_thread=False, timeout=0.25 if defer_writes else 5
+        )
         self._db.row_factory = sqlite3.Row
         self.error: str | None = None
         self.writes = 0
@@ -63,27 +82,45 @@ class HistoryStore:
         if set(summary) != allowed:
             raise ValueError("unexpected flow summary fields")
         encoded = json.dumps(summary, sort_keys=True, allow_nan=False)
+        row = (
+            self.session,
+            summary["flow_id"],
+            summary["device_id"],
+            summary["last_seen"],
+            encoded,
+        )
+        if self._defer_writes:
+            with self._pending_lock:
+                if len(self._pending) >= _MAX_PENDING:
+                    self.dropped += 1
+                else:
+                    self._pending.append(row)
+            return
+        self._write((row,), now)
+
+    def _write(self, rows: tuple, now: float) -> bool:
         try:
             with self._lock, self._db:
-                self._db.execute(
-                    """
-                    INSERT INTO flow_history
-                        (session_id,flow_id,device_id,last_seen,summary)
-                    VALUES (?,?,?,?,?) ON CONFLICT(session_id,flow_id) DO UPDATE SET
-                    last_seen=excluded.last_seen, summary=excluded.summary
-                """,
-                    (
-                        self.session,
-                        summary["flow_id"],
-                        summary["device_id"],
-                        summary["last_seen"],
-                        encoded,
-                    ),
-                )
+                self._db.executemany(_UPSERT, rows)
                 self._prune(now)
-                self.writes += 1
         except sqlite3.Error as exc:
             self.error = type(exc).__name__
+            return False
+        self.error = None
+        self.writes += len(rows)
+        return True
+
+    def flush(self, now: float) -> None:
+        if not self._defer_writes:
+            return
+        # Only the expiry worker writes while live. Packets can append during
+        # the transaction. Remove the committed prefix only after SQLite commits.
+        with self._pending_lock:
+            rows = tuple(self._pending)
+        if self._write(rows, now):
+            with self._pending_lock:
+                for _ in rows:
+                    self._pending.popleft()
 
     def _prune(self, now: float) -> None:
         self._db.execute(
@@ -99,6 +136,8 @@ class HistoryStore:
         )
 
     def prune(self, now: float) -> None:
+        if self._defer_writes:
+            return
         try:
             with self._lock, self._db:
                 self._prune(now)
@@ -135,16 +174,46 @@ class HistoryStore:
             self.error = type(exc).__name__
             return None
 
+    def search(self, term: str, device_id: int | None = None) -> list[dict]:
+        # Input is a literal substring. Scan at most the latest 10,000 rows.
+        predicate = "" if device_id is None else "WHERE device_id=?"
+        parameters = () if device_id is None else (device_id,)
+        try:
+            with self._lock:
+                rows = self._db.execute(
+                    f"""SELECT history_id,summary FROM (
+                            SELECT history_id,summary,last_seen FROM flow_history
+                            {predicate} ORDER BY last_seen DESC,history_id DESC
+                            LIMIT 10000
+                        ) WHERE instr(lower(summary),lower(?)) > 0 OR ? = ''
+                        ORDER BY last_seen DESC,history_id DESC LIMIT 200""",
+                    (*parameters, term, term),
+                ).fetchall()
+            return [
+                {**json.loads(row["summary"]), "history_id": row["history_id"]}
+                for row in rows
+            ]
+        except (sqlite3.Error, json.JSONDecodeError) as exc:
+            self.error = type(exc).__name__
+            return []
+
     def status(self) -> dict:
         return {
             "enabled": True,
-            "healthy": self.error is None,
+            "healthy": self.error is None and self.dropped == 0,
             "error": self.error,
             "writes": self.writes,
+            "pending": len(self._pending),
+            "dropped": self.dropped,
             "retention_days": self.config.retention_days,
             "max_rows": self.config.max_rows,
         }
 
     def close(self) -> None:
+        self.flush(time.time())
+        if self._pending:
+            LOG.error(
+                "History closed with %d unsaved flow summaries", len(self._pending)
+            )
         with self._lock:
             self._db.close()

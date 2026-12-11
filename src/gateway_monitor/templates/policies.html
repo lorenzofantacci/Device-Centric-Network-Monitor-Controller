@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Policies · DCNMC{% endblock %}
+{% block content %}
+<h1>Forwarding policies</h1>
+<p class="note">Destination restrictions cover exact IPv4 pairs.
+  {% if desired.ipv6_inbound %}
+  IPv6 restrictions cover both directions on the known LAN MAC.
+  {% elif desired.ipv6_mac_block %}
+  IPv6 device restrictions cover only traffic forwarded from the known LAN source MAC.
+  {% else %}
+  IPv6 enforcement is disabled.
+  {% endif %}
+</p>
+{% if desired.ipv6_mac_block %}
+<p>Desired IPv6 device blocks by MAC: {{ desired.ipv6_blocked_macs|join(', ') or 'None' }}.</p>
+{% endif %}
+{% if desired.ipv6_inbound %}
+<p>Desired IPv6 destination pairs
+{% for mac, dest in desired.ipv6_destination_pairs %}{{ mac }} → {{ dest }}{% if not loop.last %}, {% endif %}
+{% else %}None{% endfor %}.</p>
+{% endif %}
+<p>Desired addresses: {{ desired.blocked_devices|join(', ') or 'None' }}.</p>
+<p>Desired device and destination pairs:
+{% for client, dest in desired.blocked_destinations %}{{ client }} → {{ dest }}{% if not loop.last %}, {% endif %}
+{% else %}None{% endfor %}.</p>
+{% if not desired.enforcement_available %}
+<p class="notice warning">Enforcement is disabled. Kernel state is unknown.</p>
+{% elif error %}
+<p class="notice error">{{ error }}</p>
+{% elif kernel %}
+<p class="notice {{ 'success' if kernel.verified else 'error' }}">
+  {{ 'Live kernel table matches desired policy' if kernel.verified else 'Live kernel table differs from desired policy' }}.
+</p>
+<p>Observed addresses: {{ kernel.devices|join(', ') or 'None' }}.</p>
+<p>Observed pairs:
+{% for client, dest in kernel.destinations %}{{ client }} → {{ dest }}{% if not loop.last %}, {% endif %}
+{% else %}None{% endfor %}.</p>
+<p class="note">Counters are read from the current nftables table and reset when it is replaced.</p>
+<table><thead><tr><th>Rule</th><th>Dropped packets</th><th>Dropped bytes</th></tr></thead>
+<tbody>{% for rule, hits in kernel.counters.items() %}
+<tr><td>{{ rule }}</td><td>{{ hits.packets }}</td><td>{{ hits.bytes }}</td></tr>
+{% endfor %}</tbody></table>
+{% endif %}
+{% endblock %}

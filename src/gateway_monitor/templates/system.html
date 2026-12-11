@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}System health · DCNMC{% endblock %}
+{% block content %}
+<h1>System health</h1>
+<p class="notice {{ 'success' if status.ok else 'error' }}">{{ 'Healthy' if status.ok else 'Attention needed' }}</p>
+{% if status.capture_state == 'degraded' %}<p class="notice warning">Capture accuracy degraded. Traffic totals can undercount.</p>{% endif %}
+{% if status.last_capture_loss %}
+{% set loss = status.last_capture_loss %}
+<p class="notice warning">Last recorded socket loss: {{ loss.dropped_packets }} of {{ loss.offered_packets }} frames between {{ loss.start|timestamp }} and {{ loss.end|timestamp }}.</p>
+{% endif %}
+{% if loss_history|length > 1 %}
+<details><summary>Recent capture loss intervals</summary><ul>
+{% for loss in loss_history[1:] %}
+  <li>{{ loss.start|timestamp }} to {{ loss.end|timestamp }} · {{ loss.dropped_packets }} of {{ loss.offered_packets }} frames dropped</li>
+{% endfor %}
+</ul></details>
+{% endif %}
+<p><a href="{{ url_for('health') }}">Health JSON</a></p>
+<div class="table-wrap"><table><tbody>
+{% for key, value in status.items() %}
+  {% if value is mapping %}
+    {% for subkey, subvalue in value.items() %}
+      <tr><th>{{ key }} · {{ subkey }}</th><td>{{ 'Unavailable' if subvalue is none else subvalue }}</td></tr>
+    {% endfor %}
+  {% else %}<tr><th>{{ key }}</th><td>{{ 'Unavailable' if value is none else value }}</td></tr>{% endif %}
+{% endfor %}
+</tbody></table></div>
+<section id="settings"><h2>Settings</h2>
+<p>Access: {{ 'operator password' if login_required else 'loopback, no application password' }}. Use an SSH tunnel for remote access.</p>
+{% if status.capture_socket %}
+<p>The capture socket dropped {{ status.capture_socket.dropped_packets }} of
+  {{ status.capture_socket.offered_packets }} frames admitted by its kernel filter,
+  from {{ status.capture_socket.opened_at|timestamp }} to
+  {{ status.capture_socket.sampled_at|timestamp }}.
+  VLAN frames are checked for their inner protocol after this measurement.</p>
+{% else %}
+<p>Capture socket statistics are unavailable.</p>
+{% endif %}
+<p>Service configuration is managed through TOML on the gateway.</p></section>
+{% endblock %}

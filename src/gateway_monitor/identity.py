@@ -13,13 +13,22 @@ import re
 import sqlite3
 import time
 import uuid
+from collections import defaultdict
+from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv4Network, ip_address
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, ip_address
 from pathlib import Path
 from threading import RLock
 
+from .database import database_busy
+
 LOG = logging.getLogger("dcnmc.identity")
 _MAC_RE = re.compile(r"^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$")
+
+
+class IdentityCapacityError(RuntimeError):
+    """No further logical device fits the configured bounded capacity."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +68,7 @@ class DeviceIdentity:
     current_ip: str | None
     addresses: tuple[AddressObservation, ...]
     hostnames: tuple[HostnameObservation, ...]
+    ipv6_addresses: tuple[str, ...] = ()
 
     @property
     def dhcp_hostname(self) -> str | None:
@@ -149,10 +159,18 @@ class IdentityStore:
         *,
         internal_network: IPv4Network,
         gateway_ips: frozenset[IPv4Address],
+        device_capacity: int = 4096,
+        packet_current_address_seconds: float = 3600.0,
+        protected_device_ids: Callable[[], frozenset[int]] | None = None,
     ) -> None:
         self.path = Path(database_path)
         self.internal_network = internal_network
         self.gateway_ips = gateway_ips
+        self.device_capacity = device_capacity
+        self.packet_current_address_seconds = packet_current_address_seconds
+        self.protected_device_ids = protected_device_ids
+        self.pruned_devices_total = 0
+        self.capacity_rejections = 0
         if str(database_path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
@@ -203,12 +221,132 @@ class IdentityStore:
                     last_seen REAL NOT NULL,
                     PRIMARY KEY(device_id, hostname)
                 );
+                CREATE TABLE IF NOT EXISTS device_groups (
+                    device_id INTEGER PRIMARY KEY REFERENCES devices(device_id),
+                    group_name TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS device_ipv6_addresses (
+                    device_id INTEGER NOT NULL REFERENCES devices(device_id),
+                    ip TEXT NOT NULL,
+                    last_seen REAL NOT NULL,
+                    PRIMARY KEY(device_id, ip)
+                );
+                CREATE TABLE IF NOT EXISTS device_identity_links (
+                    smaller INTEGER NOT NULL REFERENCES devices(device_id),
+                    larger INTEGER NOT NULL REFERENCES devices(device_id),
+                    note TEXT NOT NULL,
+                    created REAL NOT NULL,
+                    PRIMARY KEY (smaller, larger),
+                    CHECK(smaller < larger)
+                );
                 """
             )
 
     def close(self) -> None:
         with self._lock:
             self._connection.close()
+
+    @contextmanager
+    def without_busy_wait(self):
+        """Use while holding a caller lock shared with live packet processing."""
+        with self._lock:
+            (previous,) = self._connection.execute("PRAGMA busy_timeout").fetchone()
+            self._connection.execute("PRAGMA busy_timeout=0")
+            try:
+                yield
+            finally:
+                self._connection.execute(f"PRAGMA busy_timeout={previous}")
+
+    def groups(self) -> dict[int, str]:
+        with self._lock:
+            return dict(
+                self._connection.execute(
+                    "SELECT device_id, group_name FROM device_groups"
+                )
+            )
+
+    def set_profile(self, device_id: int, alias: str, group: str) -> None:
+        alias, group = alias.strip(), group.strip()
+        if (
+            len(alias) > 64
+            or len(group) > 48
+            or any(not char.isprintable() for char in alias + group)
+        ):
+            raise ValueError("Name and group must be short, printable text.")
+        # Identity writes normally use autocommit. Save this pair atomically.
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            with self._connection:
+                if not self._connection.execute(
+                    "UPDATE devices SET alias=? WHERE device_id=?",
+                    (alias or None, device_id),
+                ).rowcount:
+                    raise KeyError(device_id)
+                if group:
+                    self._connection.execute(
+                        "INSERT INTO device_groups VALUES (?,?) "
+                        "ON CONFLICT(device_id) DO UPDATE SET "
+                        "group_name=excluded.group_name",
+                        (device_id, group),
+                    )
+                else:
+                    self._connection.execute(
+                        "DELETE FROM device_groups WHERE device_id=?", (device_id,)
+                    )
+
+    def link_identities(self, first: int, second: int, note: str) -> None:
+        note = note.strip()
+        if (
+            any(
+                type(value) is not int or not 0 < value < 2**63
+                for value in (first, second)
+            )
+            or first == second
+            or not 1 <= len(note) <= 160
+            or not note.isprintable()
+        ):
+            raise ValueError(
+                "Choose a distinct device ID and enter a short evidence note"
+            )
+        a, b = sorted((first, second))
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            count = self._connection.execute(
+                "SELECT count(*) FROM devices WHERE device_id IN (?,?)", (a, b)
+            ).fetchone()[0]
+            if count != 2:
+                raise ValueError("Both device IDs must already exist")
+            if (
+                self._connection.execute(
+                    "SELECT count(*) FROM device_identity_links"
+                ).fetchone()[0]
+                >= 1024
+            ):
+                raise ValueError("Identity association capacity reached")
+            self._connection.execute(
+                "INSERT INTO device_identity_links VALUES(?,?,?,?) "
+                "ON CONFLICT(smaller,larger) DO NOTHING",
+                (a, b, note, time.time()),
+            )
+
+    def unlink_identities(self, first: int, second: int) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "DELETE FROM device_identity_links WHERE smaller=? AND larger=?",
+                tuple(sorted((first, second))),
+            )
+
+    def linked_identities(self, device_id: int) -> tuple[tuple[int, str], ...]:
+        with self._lock:
+            return tuple(
+                tuple(row)
+                for row in self._connection.execute(
+                    "SELECT CASE WHEN smaller=? THEN larger ELSE smaller END, note "
+                    "FROM device_identity_links WHERE smaller=? OR larger=? "
+                    "ORDER BY created DESC",
+                    (device_id, device_id, device_id),
+                )
+            )
 
     def observe_packet(
         self, mac: str | None, ip: str, observed_at: float
@@ -259,6 +397,51 @@ class IdentityStore:
             )
         return result
 
+    def observe_ipv6_packet(
+        self, mac: str, ip: str, observed_at: float
+    ) -> DeviceIdentity:
+        mac = normalize_mac(mac)
+        ip = str(IPv6Address(ip))
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            row = self._connection.execute(
+                "SELECT device_id FROM device_macs WHERE mac = ?", (mac,)
+            ).fetchone()
+            if row is None:
+                device_id = self._create_device(f"mac:{mac}", observed_at)
+                self._connection.execute(
+                    "INSERT INTO device_macs VALUES (?, ?, ?, ?)",
+                    (mac, device_id, observed_at, observed_at),
+                )
+            else:
+                device_id = int(row[0])
+                self._connection.execute(
+                    "UPDATE device_macs SET last_seen = max(last_seen, ?) "
+                    "WHERE mac = ?",
+                    (observed_at, mac),
+                )
+            self._connection.execute(
+                "UPDATE devices SET last_seen = max(last_seen, ?) WHERE device_id = ?",
+                (observed_at, device_id),
+            )
+            self._connection.execute(
+                """INSERT INTO device_ipv6_addresses VALUES (?, ?, ?)
+                   ON CONFLICT(device_id, ip) DO UPDATE
+                   SET last_seen = max(last_seen, excluded.last_seen)""",
+                (device_id, ip, observed_at),
+            )
+            self._connection.execute(
+                """DELETE FROM device_ipv6_addresses WHERE device_id = ? AND ip IN (
+                    SELECT ip FROM device_ipv6_addresses WHERE device_id = ?
+                    ORDER BY last_seen DESC, ip LIMIT -1 OFFSET 16)""",
+                (device_id, device_id),
+            )
+            return self._identity_from_row(
+                self._connection.execute(
+                    "SELECT * FROM devices WHERE device_id = ?", (device_id,)
+                ).fetchone()
+            )
+
     def ingest_dnsmasq_text(
         self, text: str, *, now: float | None = None
     ) -> LeaseIngestResult:
@@ -285,6 +468,9 @@ class IdentityStore:
                     "ignored out-of-scope dnsmasq lease for %s: %s", lease.ip, exc
                 )
                 continue
+            except IdentityCapacityError as exc:
+                LOG.warning("ignored dnsmasq lease for %s: %s", lease.ip, exc)
+                continue
             active += 1
             changes += int(result.current_address_changed)
         changes += self.expire_leases(observed_at)
@@ -298,28 +484,194 @@ class IdentityStore:
     def expire_leases(self, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
         with self._lock, self._connection:
-            cursor = self._connection.execute(
-                """
-                UPDATE device_addresses
-                SET current = 0
-                WHERE current = 1 AND source = 'dhcp'
-                  AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
-                """,
+            if self._connection.execute(
+                """SELECT 1 FROM device_addresses
+                       WHERE current = 1 AND source = 'dhcp'
+                    AND lease_expires_at <= ? LIMIT 1""",
                 (timestamp,),
-            )
-            return max(0, cursor.rowcount)
+            ).fetchone() is None and not self._has_stale_packet_current(timestamp):
+                return 0
+            try:
+                expired = 0
+                cursor = self._connection.execute(
+                    """
+                    UPDATE device_addresses
+                    SET current = 0
+                    WHERE current = 1 AND source = 'dhcp'
+                      AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
+                    """,
+                    (timestamp,),
+                )
+                expired += max(0, cursor.rowcount)
+                expired += self._expire_stale_packet_currents(timestamp)
+            except sqlite3.OperationalError as exc:
+                if not database_busy(exc):
+                    raise
+                # Another writer holds the database; expiry is opportunistic
+                # and defers to the next poll instead of failing the
+                # management read path that triggered it.
+                return 0
+            return expired
+
+    def _has_stale_packet_current(self, timestamp: float) -> bool:
+        horizon = self.packet_current_address_seconds
+        if horizon <= 0:
+            return False
+        protected = self._protected_ids()
+        if protected is None:
+            return False
+        params: list[object] = [timestamp - horizon]
+        clause = ""
+        if protected:
+            marks = ",".join("?" * len(protected))
+            clause = f" AND device_id NOT IN ({marks})"  # noqa: S608 - fixed literal
+            params.extend(sorted(protected))
+        return (
+            self._connection.execute(
+                f"""
+                SELECT 1 FROM device_addresses
+                WHERE current = 1 AND source = 'packet' AND last_seen <= ?
+                {clause}
+                LIMIT 1
+                """,  # noqa: S608 - clause is a fixed internal literal
+                params,
+            ).fetchone()
+            is not None
+        )
+
+    def _expire_stale_packet_currents(self, timestamp: float) -> int:
+        """Retire packet-sourced current addresses after inactivity.
+
+        DHCP-leased addresses follow their own lease expiry, and devices
+        anchored by desired policy are exempt so a silent blocked device
+        stays blocked on its last known address instead of lapsing out of
+        the kernel ruleset. Address rows are kept as temporal evidence; only
+        the current claim is released.
+        """
+        horizon = self.packet_current_address_seconds
+        if horizon <= 0:
+            return 0
+        protected = self._protected_ids()
+        if protected is None:
+            return 0
+        params: list[object] = [timestamp - horizon]
+        clause = ""
+        if protected:
+            marks = ",".join("?" * len(protected))
+            clause = f" AND device_id NOT IN ({marks})"  # noqa: S608 - fixed literal
+            params.extend(sorted(protected))
+        rows = self._connection.execute(
+            f"""
+            SELECT address_id FROM device_addresses
+            WHERE current = 1 AND source = 'packet' AND last_seen <= ?
+            {clause}
+            ORDER BY last_seen ASC
+            LIMIT 256
+            """,  # noqa: S608 - clause is a fixed internal literal
+            params,
+        ).fetchall()
+        ids = [int(row["address_id"]) for row in rows]
+        if not ids:
+            return 0
+        marks = ",".join("?" * len(ids))
+        cursor = self._connection.execute(
+            f"UPDATE device_addresses SET current = 0 WHERE address_id IN ({marks})",
+            ids,
+        )
+        return max(0, cursor.rowcount)
 
     def devices(self, *, now: float | None = None) -> tuple[DeviceIdentity, ...]:
         timestamp = time.time() if now is None else now
         self.expire_leases(timestamp)
+        # Read the whole snapshot with a fixed number of queries. Calling
+        # device() per row repeats lease expiry and four child-table queries
+        # for every device, which is the dominant management-path cost on a
+        # populated LAN.
         with self._lock:
-            ids = [
-                int(row[0])
-                for row in self._connection.execute(
-                    "SELECT device_id FROM devices ORDER BY last_seen DESC, device_id"
-                ).fetchall()
-            ]
-        return tuple(self.device(device_id, now=timestamp) for device_id in ids)
+            device_rows = self._connection.execute(
+                "SELECT * FROM devices ORDER BY last_seen DESC, device_id"
+            ).fetchall()
+            if not device_rows:
+                return ()
+            mac_rows = self._connection.execute(
+                """
+                SELECT device_id, mac FROM device_macs
+                ORDER BY device_id, last_seen DESC
+                """
+            ).fetchall()
+            address_rows = self._connection.execute(
+                """
+                SELECT device_id, ip, first_seen, last_seen, current, source,
+                       lease_expires_at
+                FROM device_addresses
+                ORDER BY device_id, current DESC, last_seen DESC, ip
+                """
+            ).fetchall()
+            hostname_rows = self._connection.execute(
+                """
+                SELECT device_id, hostname, first_seen, last_seen
+                FROM device_hostnames
+                ORDER BY device_id, last_seen DESC, hostname
+                """
+            ).fetchall()
+            ipv6_rows = self._connection.execute(
+                """
+                SELECT device_id, ip FROM device_ipv6_addresses
+                ORDER BY device_id, last_seen DESC, ip
+                """
+            ).fetchall()
+        macs: dict[int, str] = {}
+        for row in mac_rows:
+            macs.setdefault(int(row["device_id"]), str(row["mac"]))
+        addresses: dict[int, list[AddressObservation]] = defaultdict(list)
+        for row in address_rows:
+            addresses[int(row["device_id"])].append(
+                AddressObservation(
+                    ip=str(row["ip"]),
+                    first_seen=float(row["first_seen"]),
+                    last_seen=float(row["last_seen"]),
+                    current=bool(row["current"]),
+                    source=str(row["source"]),
+                    lease_expires_at=(
+                        None
+                        if row["lease_expires_at"] is None
+                        else float(row["lease_expires_at"])
+                    ),
+                )
+            )
+        hostnames: dict[int, list[HostnameObservation]] = defaultdict(list)
+        for row in hostname_rows:
+            hostnames[int(row["device_id"])].append(
+                HostnameObservation(
+                    hostname=str(row["hostname"]),
+                    first_seen=float(row["first_seen"]),
+                    last_seen=float(row["last_seen"]),
+                )
+            )
+        ipv6_addresses: dict[int, list[str]] = defaultdict(list)
+        for row in ipv6_rows:
+            ipv6_addresses[int(row["device_id"])].append(str(row["ip"]))
+        result = []
+        for row in device_rows:
+            device_id = int(row["device_id"])
+            device_addresses = tuple(addresses.get(device_id, ()))
+            result.append(
+                DeviceIdentity(
+                    device_id=device_id,
+                    stable_id=str(row["stable_id"]),
+                    mac=macs.get(device_id),
+                    first_seen=float(row["first_seen"]),
+                    last_seen=float(row["last_seen"]),
+                    alias=None if row["alias"] is None else str(row["alias"]),
+                    current_ip=next(
+                        (item.ip for item in device_addresses if item.current), None
+                    ),
+                    addresses=device_addresses,
+                    hostnames=tuple(hostnames.get(device_id, ())),
+                    ipv6_addresses=tuple(ipv6_addresses.get(device_id, ())),
+                )
+            )
+        return tuple(result)
 
     def device(
         self, identifier: int | str, *, now: float | None = None
@@ -381,6 +733,7 @@ class IdentityStore:
         normalized_ip = self._validate_client_ip(ip)
         normalized_mac = normalize_mac(mac) if mac else None
         with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
             device_id = self._find_or_create_device(
                 normalized_mac, normalized_ip, observed_at
             )
@@ -413,8 +766,36 @@ class IdentityStore:
                     or float(current_row["lease_expires_at"]) > observed_at
                 )
             )
-            becomes_current = not protected_dhcp and (
-                current_row is None or observed_at >= float(current_row["last_seen"])
+            # An active DHCP lease is the authoritative current-address claim.
+            # Authoritative lease-file reuse clears the previous binding, but a
+            # stray or spoofed frame from a different MAC must never displace
+            # another device's active lease: logical policy blocks resolve only
+            # through current addresses, so such a displacement would suppress
+            # an existing kernel block until the victim's next packet restored
+            # it, and would churn nftables on every alternating frame.
+            foreign_dhcp = False
+            if source == "packet":
+                foreign_dhcp = (
+                    self._connection.execute(
+                        """
+                        SELECT 1 FROM device_addresses
+                        WHERE ip = ? AND device_id <> ?
+                          AND current = 1 AND source = 'dhcp'
+                          AND (lease_expires_at IS NULL
+                               OR lease_expires_at > ?)
+                        LIMIT 1
+                        """,
+                        (normalized_ip, device_id, observed_at),
+                    ).fetchone()
+                    is not None
+                )
+            becomes_current = (
+                not protected_dhcp
+                and not foreign_dhcp
+                and (
+                    current_row is None
+                    or observed_at >= float(current_row["last_seen"])
+                )
             )
             if becomes_current:
                 self._connection.execute(
@@ -524,13 +905,114 @@ class IdentityStore:
             ).fetchone()
             if row is not None:
                 return int(row[0])
-        identity_key = f"mac:{mac}" if mac else f"ip:{ip}"
+        return self._create_device(f"mac:{mac}" if mac else f"ip:{ip}", observed_at)
+
+    def _create_device(self, identity_key: str, observed_at: float) -> int:
+        if self._device_count() >= self.device_capacity:
+            self._prune_devices(observed_at)
+        if self._device_count() >= self.device_capacity:
+            self.capacity_rejections += 1
+            raise IdentityCapacityError(
+                f"identity device capacity {self.device_capacity} reached"
+            )
         stable_id = str(uuid.uuid5(uuid.NAMESPACE_OID, f"dcnmc:{identity_key}"))
         cursor = self._connection.execute(
             "INSERT INTO devices(stable_id, first_seen, last_seen) VALUES (?, ?, ?)",
             (stable_id, observed_at, observed_at),
         )
         return int(cursor.lastrowid)
+
+    def _device_count(self) -> int:
+        (count,) = self._connection.execute("SELECT COUNT(*) FROM devices").fetchone()
+        return int(count)
+
+    def _protected_ids(self) -> frozenset[int] | None:
+        """Resolve caller-protected device ids.
+
+        ``None`` means the provider failed: protect everything (enforcement
+        stays anchored) rather than risk pruning a policy-anchored device.
+        """
+        if self.protected_device_ids is None:
+            return frozenset()
+        try:
+            return frozenset(self.protected_device_ids())
+        except Exception:  # noqa: BLE001 - fail safe: keep every device
+            LOG.warning(
+                "protected-device provider failed; identity pruning and "
+                "packet-current expiry are suspended",
+                exc_info=True,
+            )
+            return None
+
+    def _prune_devices(self, observed_at: float) -> int:
+        """Delete stale devices that hold no live address claim.
+
+        A live claim is an active DHCP lease (including infinite leases) or a
+        current address that the configured packet horizon has not retired.
+        Devices anchored by desired policy (or whose protection is unknown)
+        are never candidates, so pruning cannot move or drop an enforcement
+        anchor.
+        """
+        protected = self._protected_ids()
+        if protected is None:
+            return 0
+        rows = self._connection.execute(
+            """
+            SELECT d.device_id FROM devices d
+            WHERE NOT EXISTS (
+                SELECT 1 FROM device_addresses a
+                WHERE a.device_id = d.device_id
+                  AND (
+                    (a.source = 'dhcp'
+                     AND (a.lease_expires_at IS NULL
+                          OR a.lease_expires_at > ?1))
+                    OR
+                    (a.current = 1
+                     AND NOT (a.source = 'dhcp'
+                              AND a.lease_expires_at IS NOT NULL
+                              AND a.lease_expires_at <= ?1)
+                     AND NOT (a.source = 'packet'
+                              AND ?2 > 0
+                              AND a.last_seen <= ?1 - ?2))
+                  )
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM device_ipv6_addresses v
+                WHERE v.device_id = d.device_id
+                  AND (?2 = 0 OR v.last_seen > ?1 - ?2)
+            )
+            ORDER BY d.last_seen ASC
+            LIMIT 64
+            """,
+            (observed_at, self.packet_current_address_seconds),
+        ).fetchall()
+        pruned = 0
+        for row in rows:
+            if self._device_count() < self.device_capacity:
+                break
+            device_id = int(row["device_id"])
+            if device_id in protected:
+                continue
+            for table in (
+                "device_addresses",
+                "device_hostnames",
+                "device_ipv6_addresses",
+                "device_groups",
+                "device_macs",
+            ):
+                self._connection.execute(
+                    f"DELETE FROM {table} WHERE device_id = ?", (device_id,)
+                )
+            self._connection.execute(
+                "DELETE FROM device_identity_links WHERE smaller = ? OR larger = ?",
+                (device_id, device_id),
+            )
+            self._connection.execute(
+                "DELETE FROM devices WHERE device_id = ?", (device_id,)
+            )
+            pruned += 1
+        self.pruned_devices_total += pruned
+        return pruned
 
     def _identity_from_row(self, row: sqlite3.Row) -> DeviceIdentity:
         device_id = int(row["device_id"])
@@ -587,6 +1069,14 @@ class IdentityStore:
                     last_seen=float(item["last_seen"]),
                 )
                 for item in hostname_rows
+            ),
+            ipv6_addresses=tuple(
+                str(item[0])
+                for item in self._connection.execute(
+                    """SELECT ip FROM device_ipv6_addresses WHERE device_id = ?
+                   ORDER BY last_seen DESC, ip""",
+                    (device_id,),
+                )
             ),
         )
 

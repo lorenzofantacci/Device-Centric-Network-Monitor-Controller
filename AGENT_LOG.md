@@ -710,3 +710,564 @@ for every item are in `docs/validation.md`.
   validation. No new physical DHCP, rollback execution, long-duration
   performance or application-ground-truth claim was introduced. Ready for the
   user's manual merge/tag; no merge, push or tag performed.
+
+## Working-tree observability upgrade (2026-12-01 to 2026-12-02)
+
+- Added live polling, bounded traffic and security history, device profiles,
+  optional operator login, SQLite backup and kernel policy inspection. Fixed
+  tracker-owned SQLite cleanup and kept one Linux capture socket open with
+  per-socket buffering and drop counters.
+- **Unit/fixture/local integration:** 137 tests passed on macOS and 137 on
+  Ubuntu with native nDPI, zero skips on either host. Ruff, JavaScript syntax,
+  wheel and source builds passed.
+- **Privileged Linux lab:** isolated two-client blocks, counter changes,
+  restart persistence and cleanup passed. Two 25-second HTTP transfers at
+  8.4 and 25.2 Mb/s matched independent tcpdump IP bytes and packets exactly.
+- **Physical gateway:** the first wheel install rolled back after an installer
+  permission error. The retry passed the unprivileged import, preserved six
+  device identities and 1,475 completed flows, and verified DHCP lease reads,
+  LAN DNS, WAN HTTPS, NAT configuration and empty desired restrictions. Backup
+  and package rollback are in `/var/backups/dcnmc-observability/a56348e-kc43w29w`.
+  Both clients remained independently visible. Physical socket drops reached
+  313,869 after overnight operation. Investigate loss under real traffic before
+  drawing bandwidth-accuracy conclusions beyond the isolated load tests.
+
+## Capture profiling and IPv6 lab validation (2026-12-02)
+
+- The physical `AF_PACKET` socket independently reported 313,869 drops.
+  The old API had no matching offered-packet count. A later passive LAN
+  sample contained 19,974 IPv4 frames out of 20,000 and the DCNMC socket
+  registered 115 more drops over approximately 43 seconds. The `10.0.10.122`
+  lease identifies the COVR-2200 access point, so it is excluded from the
+  physical client acceptance count.
+- Added filtered socket totals and timestamps, bounded repeat identity writes,
+  atomic identity transactions, lazy classifier input and immediate release of
+  Scapy payload links in live capture. A controlled profile identified Scapy
+  dissection and SQLite identity work as the largest costs.
+- **Privileged Linux lab:** 65-second transfers at 8.4, 25.2, 67.1 and
+  134.2 Mb/s matched independent directional IP packets and bytes with zero
+  socket drops. At 134.2 Mb/s the final wheel used 5.26 CPU-seconds and peaked
+  at 67.7 MiB. All 33 two-second API polls passed.
+- **Privileged Linux IPv6 lab:** two routed namespace clients kept separate
+  logical identities. Captured IPv6 bytes and packets matched tcpdump.
+  Outbound source-MAC blocking caught a second address on the same MAC,
+  spared the other client, survived restart and could be removed.
+- **Unit/fixture/integration:** the wheel passed 141 tests with native nDPI
+  and zero skips on macOS and Ubuntu. The physical gateway remains on its
+  existing build.
+
+## Physical capture cutover and lab policy work (2026-12-02)
+
+- Deployed the lab-tested capture wheel to the physical gateway. The initial
+  readiness check preceded the first socket-stat sample and triggered a
+  successful rollback. The retry waited for that sample and verified six
+  identities, 7,238 completed flows, DHCP, LAN DNS, WAN HTTPS, NAT and dashboard
+  access. Backup and rollback are under
+  `/var/backups/dcnmc-observability/a56348e-gm6q7a4y`.
+- Approximately 96 seconds of passive physical validation reported 0/42,572
+  socket drops. One 32-second window matched all 12,261 IPv4 frames and both
+  directional byte totals. Other comparisons had unequal totals across
+  independently sampled boundaries.
+  The final cumulative sample was 57/516,909 drops (0.011%). No controlled
+  physical line-rate claim follows from these measurements.
+- Verified the COVR rename on both radios, a fresh Ubuntu phone lease and
+  matched pre-/post-NAT phone traffic. WAN and access-point mode remained
+  operational. Physical IPv6 and experimental restrictions stayed disabled.
+- Isolated Linux verified bidirectional IPv6 device and destination policies,
+  temporary address coverage and rule persistence. In separate namespace
+  tests, capture recovered after LAN recreation without restarting the
+  process or changing the device ID.
+- Verified the explicit HTB/IFB shaper on routed IPv4 and IPv6 with two
+  simultaneous clients, live counters, unrelated-qdisc refusal and cleanup.
+  Group automation, schedules, prioritisation and quarantine are pending.
+- Seven live HTTP connections at 11-second spacing produced a periodic
+  connection event. The irregular comparison produced none.
+- The integrated wheel passed 147 tests with native nDPI on macOS and Ubuntu.
+  New IPv6, shaping, security and recovery features are in the worktree and
+  isolated tests. The physical system runs the earlier accepted capture wheel.
+
+## Managed policy integration (2026-12-02)
+
+- **Unit, fixture and local integration:** `python -m unittest discover -s tests -v`
+  passed 151 tests on macOS and Ubuntu with native nDPI and zero skips. Chrome
+  saved a lab bandwidth rule and group and displayed the kernel ownership
+  refusal while retaining the desired rule.
+- **Privileged Linux lab:** the dashboard applied independent limits to two
+  simultaneous IPv6 TCP clients. Endpoint rates were 2.59/4.76 Mb/s up and
+  3.87/7.70 Mb/s down at configured 3/6 and 4/8 Mb/s. A separate 3/6 Mb/s
+  UDP test produced 2.899/5.796 Mb/s of payload. At an 8 Mb/s aggregate cap,
+  identical 6 Mb/s limits delivered 5.797/1.930 Mb/s to high/low priority
+  devices. Enlarging the bounded queue eliminated 7/6 measured drops in
+  the repeated 6 MiB IPv4 uploads and improved TCP goodput from 2.72/5.15
+  to 2.74/5.20 Mb/s.
+- **Privileged Linux lab:** timed IPv6 destination rules expired as scheduled.
+  Inbound IPv6 restrictions worked alongside shaping, and quarantine spared
+  the second client. After restart and LAN recreation, verified enforcement
+  returned in 3.06 seconds from reattachment. Disable removed both IFBs and
+  left the existing root queue in place.
+- **Physical gateway:** the migration rehearsal reopened a copy with the
+  previous code. The live cutover retained all eight identities and 10,000
+  flow records. DHCP lease reading, LAN DNS, WAN HTTPS, the NAT rule and
+  the dashboard passed post-deploy checks. Both managed policy switches
+  remain off. One 97.1-second passive window saw zero socket drops across
+  105,080 offered packets. This interval used the DCNMC socket counters.
+  Backup and tested baseline package are under
+  `/var/backups/dcnmc-observability/a56348e-ky27mhkf`. The physical gateway
+  uses wheel SHA-256 `9edd7331f26884bc46a125579fcbbbe3e947b4095ab2b8e08f99cb29af1dd421`.
+
+## Capture and persistence acceptance fixes (2026-12-02)
+
+- **Privileged Linux reproduction.** At 14,000 small packets/s, the previous
+  build dropped 4,221 of 84,038 frames offered to its capture socket. Tcpdump
+  captured all 84,000 test packets. Scapy receive/dissection averaged 55.7 µs,
+  compared with 10.8 µs inside the tracker. The capture thread used 6.64 CPU
+  seconds in the instrumented sample, compared with 1.04 seconds after the
+  correction. A 50 ms queue sampler observed the old socket at its 8 MiB limit.
+  With both builds held to 8 MiB, the new parser and drain path peaked at
+  392,640 queued bytes and dropped 0/84,037 frames. A deliberate 3.2-second SQLite write
+  lock independently caused a 2.31-second tracker wait and 5,360 socket drops
+  out of 60,040 offered frames. GC, nDPI and analytics did not produce a
+  comparable stop in either reproduction. The previous physical spike had
+  no concurrent profiler, so it cannot be assigned to either mechanism.
+- **Implementation.** The Linux capture source drains bounded raw-frame
+  batches, with a direct TCP/UDP header path and Scapy for complex frames.
+  Replay still uses Scapy. The physical gateway accepted a 32 MiB effective
+  socket buffer. Periodic identity writes defer on contention. Live flow
+  summaries use a bounded 4,096-entry queue with batched SQLite writes outside
+  the tracker lock. Socket drop, queue overflow and persistence status are
+  reported separately.
+- **Red and green.** Unit tests first observed HTTP 500 on a busy policy write,
+  a blocked identity expiry, missing form names, unmarked live data after an
+  API error, and loss intervals disappearing after reopen/restart. The fixes
+  return HTTP 503 with retry guidance and no saved policy on contention, retain
+  pending writes, mark rates and graphs stale, and retain recent capture loss
+  in SQLite. Native decoding parity is checked against Scapy. The final wheel
+  passed 158 Python tests on macOS and Ubuntu with native nDPI and zero skips.
+  `node --test tests/live_status.test.js` passed.
+- **Privileged Linux acceptance.** The 14,000-packet/s run and SQLite-lock run
+  produced 0/84,040 and 0/60,046 socket drops on the new pipeline. Three idle
+  1,200-connection bursts matched endpoint and tcpdump counts on both builds.
+  With concurrent 14,000-packet/s UDP and polling, the baseline recorded
+  36,943/124,447 socket drops and retained 990/1,200 TCP flows at the cutoff.
+  The exact candidate recorded 0/124,383 and retained 1,200/1,200. Two VMware
+  clients sustained 385.1 Mb/s total for 65 seconds. Both completed flows
+  matched tcpdump packet and IP-byte totals, with 0/61,647 socket drops. The
+  dual-stack lab passed concurrent traffic, DHCP renewals and policy recovery
+  2.87 seconds after LAN reattachment. Lab policies were removed afterward.
+- **Physical gateway.** Installed wheel SHA-256
+  `bb10967aeeb232207dc19d2ebe5007b671d3dd988a69a2941a4f8ef725d8c624`.
+  The verified backup and rollback script are under
+  `/var/backups/dcnmc-observability/a56348e-0mkx4mxs`. Eight identities and all
+  10,000 retained flows survived the cutover. Two passive windows totalling
+  92.3 seconds saw 0/547 socket drops and exact tcpdump agreement on IPv4 packet
+  totals and phone byte totals. Peak one-second traffic was 0.45 Mb/s. These
+  windows did not exercise the earlier physical burst conditions.
+
+## Network canvas redesign (2026-12-02)
+
+- The network map uses SVG links and native HTML device controls. One polling
+  snapshot supplies observed rates, per-device applications and verified
+  policy indicators. Historical usage loads on demand in the device drawer.
+- **Chrome and local integration:** inspected fixtures with 1, 8 and 64
+  devices. Exercised search, keyboard preview, expansion, focus return, fit,
+  zoom, profile editing and retained usage. Inspected the stacked layout at
+  reduced effective browser width. Tests cover stable node positions, stale
+  measurements, initial preview choice and the read-only map response.
+- **Privileged Linux lab:** both VMware clients populated the map. Over 24
+  requests per endpoint, the median live response was 3.56 ms for the
+  existing snapshot and 2.73 ms for the network view. Native nDPI was active.
+  The Python suite passed 159 tests on macOS and Ubuntu.
+- **Physical gateway:** deployed the map with a verified backup at
+  `/var/backups/dcnmc-observability/a56348e-yavl76ms`. Eight identities and all
+  10,000 retained flow records survived. The diagnostics recorder kept the
+  same process. Afterward, Ubuntu logged USB disconnects for both physical
+  adapters. A further frontend cutover stopped before replacing the package
+  because the gateway prerequisite check detected unavailable capture.
+
+- **Physical gateway after USB reconnection:** both interfaces recovered.
+  HTTPS returned HTTP 200 with certificate verification, and LAN DNS resolved.
+  The phone's DHCP lease and neighbour entry matched its existing device ID 7.
+  Two 18-second passive LAN/WAN capture windows matched 73 and 178 phone
+  packets across NAT. The DCNMC capture socket reported 0/75 and 0/188 drops
+  respectively. Native nDPI reported TLS, QUIC and AppleiCloud on real phone
+  flows. Other UDP traffic remained unclassified.
+- **Chrome and local integration:** reviewed pointer previews, retained usage,
+  keyboard focus return, the device drawer, navigation, and traffic pulses
+  using physical device activity. The final map held all eight device positions
+  and the metric widths across changing live samples. An isolated outage showed
+  known devices without live rates or pulses. Chrome initially exposed stale
+  policy text and an empty chart labelled as retained. The corrected preview
+  reported unavailable policy and no live measurements.
+- **Tests and cutover:** the two drawer tests first failed because the exit
+  handler was missing, then passed with modal exit and reduced-motion handling.
+  All 7 JavaScript tests passed. The exact wheel passed all 159 Ubuntu Python
+  tests with native nDPI enabled. The final backup and rollback are under
+  `/var/backups/dcnmc-observability/a56348e-bbooxye3`. The cutover preserved all
+  eight identities, 10,000 retained flows and the running recorder process.
+
+## macOS desktop application (2026-12-02)
+
+- Built and installed `/Applications/DCNMC.app` with AppKit, SwiftUI and
+  isolated WebKit views. It uses the deployed Flask templates, APIs and
+  Ubuntu policy engine. The build is locally ad hoc signed.
+- **Unit:** the core harness exercises VM identity, cloned MAC ambiguity,
+  strict SSH forward reuse and origin/parameter validation. The discovery
+  regression failed before VMware Tools guest-IP correlation was added, then
+  passed. The desktop core passed 4 checks. All 7 JavaScript tests and all
+  159 Ubuntu Python tests passed with native nDPI enabled.
+- **Packaged local integration:** after clearing only the saved VM selection,
+  the installed build distinguished the gateway from both running clones
+  using VMware Tools IPs and MAC evidence. A second launch left one app
+  process and the existing verified loopback tunnel. WebKit showed the live
+  map, retained phone history, findings, policies and the CSV save dialog.
+  The COVR login rendered in its isolated view. The gateway shutdown dialog
+  was cancelled. Interface disconnect, reconnect, app quit and relaunch kept
+  the same physical service and recorder processes.
+- **Physical acceptance:** both USB Ethernet roles and carriers were healthy.
+  LAN DNS resolved and gateway HTTPS returned HTTP 200 with certificate
+  verification. One passive 18-second sample matched 371 phone packets before
+  and after NAT, with 0/370 offered-frame drops on the capture socket. The
+  phone appeared as device 7 and native nDPI classified active flows.
+  Both idle test clients shut down gracefully. Fusion was configured to
+  suspend on console close, so the physical console was minimized. Only the
+  physical gateway remained powered on.
+- **Remaining validation:** macOS Local Network privacy blocked direct SSH in
+  the ad hoc build. This installation verified reuse of the existing strict
+  SSH control master. A cold independent tunnel, host sleep, USB removal,
+  and physical gateway stop/start remain unverified. USB attachment falls
+  back to Fusion and the router owns its firmware-specific controls.
+
+## Desktop lifecycle and Fusion background operation (2026-12-03)
+
+- **Packaged macOS validation:** build 2 launched with no listener on the old
+  development port or the app’s forward range. It created its own strict SSH
+  session, verified the gateway API, and displayed the live map. Ending only
+  that SSH control session led to automatic recreation on a new PID. Duplicate
+  launch kept the same app process. The release uses ad hoc signing and includes
+  Local Network recovery guidance. No additional grant was needed in the final
+  successful launch on this Mac.
+- **Fusion:** the user’s quit had suspended the gateway. Ubuntu was brought
+  back and the Realtek WAN and ASIX LAN were attached manually using Fusion.
+  Enabled **Confirm before closing**, selected **Run in Background** on the
+  gateway window, then closed the library. The application quit prompt offered
+  only Suspend and Power Off, so it was cancelled. Only the physical gateway
+  remains running. Verified the `nogui` start and resume sequence separately on
+  a disposable diskless VM with no NICs. The physical gateway’s automated cold
+  boot from the app, host sleep, and deliberate service failure remain untested.
+- **Physical validation:** both expected USB identities and carriers were
+  visible in the desktop wizard. Ubuntu HTTPS returned 200 with certificate
+  verification, LAN DNS resolved, and forwarding, NAT and the recorder were
+  active. The COVR’s saved management address did not answer ARP. Its lease
+  remained in dnsmasq, and Wi-Fi client connectivity was unverified.
+- **Regression:** the new desktop checks for fresh SSH options, selected-VM
+  start policy and USB identity failed before implementation. The final suites
+  passed 7 desktop core checks, 7 JavaScript tests and 159 Python tests using
+  the deployed package and native nDPI. The previous macOS bundle is retained
+  in the user's DCNMC Application Support backup directory.
+
+- **COVR and client verification:** the COVR MAC emitted IEEE 1905.1, LLDP
+  and a management announcement containing `10.0.10.122`. Ubuntu sent both
+  broadcast and unicast ARP probes without replies. The operator also could
+  not open the management page from Wi-Fi. The phone screenshot confirmed
+  `covr point A`, DHCP client `10.0.10.160`, and router `10.0.10.1`. Its
+  renewed Ubuntu lease, ARP entry and DCNMC device 7 agreed. An 18-second
+  independent LAN/WAN sample matched 80 outbound and 76 inbound packets
+  across NAT and recorded 0/191 DCNMC socket drops. This verified the Wi-Fi
+  data path separately from the unavailable management plane.
+- **Packaged connectivity update:** the probe follows the AP MAC through
+  DHCP and neighbour evidence, blocks administration when the address
+  belongs to another MAC, and exposes separate carrier, address, DHCP,
+  NAT, capture and client verification results. The installed build showed
+  **Wi-Fi verified · AP management unavailable** and persisted the AP
+  finding. Passed 9 desktop core checks, 3 probe fixtures, 7 JavaScript and
+  159 Ubuntu Python tests. The static-IP rediscovery regression initially
+  preferred the old live lease and passed after prioritizing a reachable
+  neighbour with the expected MAC.
+- **Cold-start preparation:** the installed app started a previously off,
+  disposable VM without networking by selecting the background start path.
+  The fixture was stopped after the test. Only the physical gateway remains
+  running. Backed up its actual VMX on the host and verified a fresh SQLite
+  and configuration snapshot at
+  `/var/backups/dcnmc-observability/cold-start-e65vvtx2`. The physical VMX,
+  router and policy configuration were preserved. Physical USB auto-connect
+  and a full Mac restart await an approved downtime window.
+
+### 2026-12-03 — VMware-independent gateway feasibility
+
+- **Local macOS integration:** Apple Silicon, macOS 26.5.1 (25F80), Command
+  Line Tools SDK 15.2. Built and installed the separately signed DCNMC Native
+  Lab in the user's Applications directory. Apple Virtualization started
+  Ubuntu, rejected a duplicate owner, and returned HTTP 200 on host-only
+  vsock with no SSH process. The embedded dashboard showed the independently
+  attributed client. With the macOS window closed the management port still
+  returned healthy capture, one DHCP lease, 0/44 dropped/offered frames,
+  1,380 upload and 2,167 download IP bytes, and 21 nDPI-classified flows.
+  Reopening the app showed the same management endpoint.
+- **Isolated Linux gateway integration (QEMU 11.1.4/HVF):** QMP-controlled
+  guests used a Unix-socket virtual LAN. DHCP supplied the client
+  `172.28.50.16` and default route through Ubuntu. The client verified HTTPS
+  200 and TLS status 0. LAN/WAN captures matched TCP sequence numbers across
+  the translation to `10.0.2.15`. A 141-second socket interval recorded
+  0/1,732 drops, 76 nDPI classifications and 145 history writes. Blocking
+  the client interrupted HTTPS and registered six nftables drops (360
+  bytes). Unblocking restored HTTPS. Dedicated HTB activation protected the
+  existing qdisc. Preserve-root activation failed readback with
+  `Expecting value: line 1 column 1 (char 0)`. Temporary rules were removed
+  and both QEMU guests were powered down.
+- **Regression evidence:** the seed test went red on missing IPv4-only
+  declarations, missing no-resize configuration, truncated payload delivery,
+  the application's RFC 1918 validation, and missing WAN resolver
+  configuration, then passed each correction. Preserved 159 Ubuntu Python,
+  seven JavaScript, nine desktop core and three gateway probe checks.
+- **Open issues:** an earlier native client boot on kernel
+  `6.8.0-147-generic` hit a kernel fault, and a separate trial reported
+  ext4 `EFSBADCRC`. Both are isolated from the working deployment. Native
+  physical bridging failed configuration validation without the restricted
+  `com.apple.vm.networking` entitlement. The macOS 27 USB passthrough runtime
+  class was absent. QEMU exposed a libusb host backend, but no physical USB
+  device was claimed. The VMware gateway and diagnostics remained active at
+  their original uptime. Runtime evidence is in the experimental app's
+  Application Support directory.
+- **Final native restart check:** the dashboard and client identity reappeared
+  after a gateway restart. Fresh client traffic did not resume in that trial.
+  The app reported a shutdown timeout, and the verified isolated processes
+  were stopped separately. The physical VMware gateway was the only VMware
+  VM running afterward.
+
+### 2026-12-03 — Managed QEMU gateway and shaping acceptance
+
+- **Red and green:** Ubuntu's stock tc emitted text for
+  `tc -j -s -d class show`. The new test initially applied changes before
+  discovering unsupported readback. The controller now refuses explicitly
+  before mutation. The appliance stages iproute2 6.18.0 and retains the
+  packaged tc behind a local diversion. The existing root-queue guard
+  remains in place. The QMP port test initially failed to compile without
+  typed parsing, then exposed acceptance of a second non-loopback forward.
+  It now requires one exact loopback forward. Seed and provider-selection
+  tests also went red before implementation and pass now.
+- **Privileged QEMU Linux test:** six-second UDP receiver samples for
+  5/8 Mb/s limits measured 4.913/7.814 Mb/s IPv4 and 4.834/7.669 Mb/s IPv6.
+  With a 12 Mb/s parent and two 10 Mb/s caps, the high- and low-priority
+  clients received 9.230 and 2.082 Mb/s. The reopened receipt verified
+  6,303 upload and 10,600 download class packets. Reconciliation reapplied
+  the policy after removing its owned kernel state. The unrelated
+  fq_codel root survived dedicated refusal, preserve-root activation and
+  cleanup.
+- **macOS packaged integration:** the app's local relocatable QEMU
+  11.1.4 runtime loaded with no Homebrew dylib links. From an unprovisioned
+  ARM64 image it booted using HVF, provisioned the guest, and displayed
+  device 1 at `172.28.50.16`. QEMU PID 72380 and the loopback dashboard
+  survived desktop quit/relaunch. App-managed ACPI shutdown worked.
+  A new QEMU PID served the same persistent device identity and the client
+  resumed certificate-verified HTTPS after reconnecting to the virtual
+  LAN. An explicit stop survived desktop relaunch. The lab-only build now
+  bypasses Fusion discovery when unconfigured, and the installed lab is
+  left open with its guest off.
+- **Regression:** 160 Python tests passed under Ubuntu in QEMU with native
+  nDPI loaded. The first archive omitted referenced repository files.
+  After staging those files, the complete run passed. macOS ran 160
+  tests with four native skips. Seven JavaScript checks, eleven desktop
+  core checks, three gateway probe checks and two appliance seed tests
+  passed.
+- **Physical safety and gates:** IORegistry showed VMware as exclusive
+  owner and a capture entitlement requirement on both Ethernet adapters.
+  The host needs spare USB matches for non-disruptive qualification.
+  Physical USB reattachment, host sleep and wake, Apple Virtualization
+  client kernel stability, and a distribution-signed installer remain
+  unaccepted. The production gateway's original uptime and both active
+  services were verified. The migration and fallback checklist is in
+  `desktop/qemu/README.md`.
+
+### 2026-12-03 — Standalone provisioning and physical qualification gate
+
+- **Red and green:** added a provisioning test for checksum failure,
+  failed disk preparation, atomic publication and reuse of the persistent
+  disk. It failed before the installer existed and passes. A second test
+  checks that QEMU management can use the pinned virtio MAC and IPv4
+  address without a default route. The isolated candidate then confirmed
+  the correct Linux address inventory command and returned the dashboard.
+- **macOS integration:** installed the separate DCNMC Standalone Lab.
+  Fresh launch created the private appliance from the bundled, verified
+  template and started Ubuntu/QEMU without a folder selection. The dashboard
+  reached healthy state with nDPI. It survived desktop quit. An intentional
+  termination of just the isolated standalone VM was followed by automatic
+  relaunch recovery on the same disk and a new management endpoint. The app
+  shut down the test guest cleanly. The primary installation was preserved.
+- **Physical backup and rehearsal:** the original VMware guest was off at
+  inspection. It resumed management after a background start. Both
+  Ethernet adapters were visible to macOS but absent from the guest. Made
+  online SQLite snapshots and hashed configuration/diagnostics archives,
+  including VMware metadata and recorded adapter identities. Both DBs passed
+  integrity checks; the candidate matched all 20 table counts across them,
+  including 9 device records and 10,000 flow histories. It verified DNS and
+  nftables syntax, reported nDPI healthy and capture unavailable through
+  its restricted management NIC, and had no management default route.
+- **Release boundary:** staged exact QEMU source and notices, EDK2 notices,
+  and provenance for 25 installed formulae. Developer ID and a complete
+  dependency source bundle are pending. Verified Mac TLS on en0. No USB
+  ownership was released or claimed, and physical QA needs an explicitly
+  approved window and a verified working VMware fallback.
+
+### 2026-12-04 — Physical QEMU USB qualification
+
+- **Privileged Linux gateway:** before handoff, Fusion attached both USB
+  Ethernet adapters. Ubuntu showed the recorded MACs and both links, verified
+  ASK4 HTTPS with HTTP 200 and certificate verification, and captured on the
+  physical LAN. Verified the archived backup checksum and took a separate
+  integrity-checked SQLite snapshot with nine devices.
+- **macOS local integration and privileged Linux gateway:** released both
+  adapters by shutting down the original Ubuntu guest. QEMU/HVF listed both
+  devices at 5 Gb/s USB speed after adding the exact vendor, product and
+  serial matches. On a repeat with the candidate's management endpoint
+  responding, Ubuntu/DCNMC continued to report the expected ASIX LAN
+  interface absent with zero normalized packets. QEMU logged repeated
+  `libusb_detach_kernel_driver: -3 [ACCESS]`. Its signature carries the
+  hypervisor entitlement only. The failed host-driver detach and missing
+  guest LAN prevented any physical forwarding or enforcement acceptance.
+- **Rollback:** detached both devices from QEMU, shut down the isolated
+  appliance over QMP, and reattached both to the unchanged VMware guest.
+  Fusion needed manual USB selection on restart. The VMware boot's
+  network-online wait timed out at about two minutes on the first rollback,
+  after which SSH and DCNMC responded. Mac Wi-Fi independently returned
+  HTTPS 200 with certificate verification during the handoffs. No production
+  application replacement, policy changes or macOS security changes were made.
+- **Final physical check:** VMware retained the original MACs and gateway IPs.
+  The COVR sent a DHCP request, received an ACK for `10.0.10.122`, and replied
+  to the gateway. WAN HTTPS and LAN DNS succeeded. The production desktop
+  dashboard reopened with nine stored devices, healthy nDPI and zero socket
+  drops over 24 offered frames. That short sample did not include a new
+  phone lease or observed forwarded client traffic. Physical shaping and
+  enforcement acceptance remain pending.
+
+### 2026-12-04 — Privileged USB qualification preparation
+
+- **macOS inspection:** the installed standalone QEMU 11.1.4 and libusb
+  1.0.30 match the earlier qualification binaries. The Darwin backend
+  returns `LIBUSB_ERROR_ACCESS` before capture re-enumeration when the process
+  lacks device authorization and root privileges. Apple documents both
+  authorization paths. Current evidence establishes the permission failure.
+  Driver behavior after authorized capture remains unverified.
+- **Qualification correction:** QEMU's generic `serial` property does not
+  filter physical USB devices. The new isolated probe validates host serials,
+  location and VMware ownership using IORegistry, then requires unique
+  VID/PID and libusb port matches. Linux qualification requires both original
+  serials and MACs, bound drivers, and carrier before the forwarding tests.
+- **Local integration:** ran five checks for qualification evidence and USB
+  selection. An initial guest dry run omitted the inventory output and timed
+  out. The corrected Ubuntu fixture booted without a virtual NIC, reported
+  its empty USB inventory, accepted emulated USB hotplug over private QMP,
+  and exited following ACPI shutdown. No macOS root command was run. The
+  read-only vmnet interface list currently returns `en0` only while Fusion
+  owns both Ethernet adapters.
+- **Privileged Linux baseline:** verified WAN TLS, DNS, the COVR at
+  `10.0.10.122`, both original links, and the existing dashboard and capture.
+  Verified the backup archive checksum and a fresh integrity-checked SQLite
+  backup with nine devices. Root capture and USB handoff remain gated on
+  explicit approval. VMware remained running with both adapters attached.
+
+- **Authorized follow-up:** the operator approved the one-time root probe and
+  COVR downtime. The updated scratch guest will send targeted Ethernet ARP
+  requests to the existing ASK4 next hop and COVR from the original adapter
+  MACs. Six local harness tests passed, including reply validation. macOS
+  requires interactive authentication for `sudo`, and the computer-control
+  tool rejects Terminal access. The operator has the local launcher command.
+  VMware remains online pending a locally authenticated diagnostic boot.
+
+### 2026-12-04 — Authorized diagnostic boot retry
+
+- **macOS local integration:** administrator authentication and the
+  root-owned artifact checks succeeded. QEMU/HVF started. The diagnostic
+  launcher timed out waiting for the Linux inventory before it was armed for
+  physical USB. VMware retained both adapters throughout the attempt.
+- **Reproduction and recovery:** the scratch guest could wait behind
+  `systemd-networkd-wait-online` and delayed cloud-init finalization.
+  Provisioned a static boot-only virtio link with QEMU peer restriction,
+  DHCP and router advertisements disabled, and no default route. Run the
+  fixed diagnostic through an early cloud-init command, retain useful boot
+  logs on failure, and allow the documented USB re-enumeration time. The
+  revised unprivileged dry run reported the Linux inventory, passed its QMP
+  hotplug check, and exited cleanly. All six targeted harness checks passed.
+
+### 2026-12-04 — Authorized boot confirmed and handoff synchronized
+
+- The revised administrator-run guest booted, printed its empty USB
+  inventory, and shut down cleanly after the handoff window expired. The
+  original VMware VM was never stopped and retained both USB adapters.
+- Added an unprivileged watcher for this qualification. It requires a new
+  session's readiness and a matching live root-owned QEMU process. It
+  rejects the previous session and completion logs, then hands off through
+  the existing address and Mac Wi-Fi guards. The rollback waits for the
+  scratch QEMU process to exit before restarting VMware. Two focused watcher
+  tests and the six qualification tests pass. A replay of the expired session
+  was rejected without changing the running gateway.
+
+### 2026-12-04 — Root USB ownership verified and VMware restored
+
+- The watcher verified the fresh root QEMU process and guest readiness,
+  then requested a graceful VMware shutdown at 15:44:01. At 15:44:31,
+  macOS IORegistry recorded QEMU PID 60248 as the exclusive owner of both
+  original physical adapters. This verified host USB ownership with the
+  administrator-run runtime.
+- Ubuntu's expected-serial inventory stayed empty and the 30-second check
+  timed out. No physical packet probe ran. The retained host log contains
+  `libusb_kernel_driver_active: -5 [NOT_FOUND]`. The test could not determine
+  whether enumeration failed or the guest could not read the serials.
+- QEMU shut down and VMware restart began at 15:44:39. Reattached both
+  adapters through Fusion. At 15:47:20, the original MACs and addresses were
+  present, WAN HTTPS returned 200 with certificates verified, LAN DNS
+  answered, and forwarding and NAT counters were active. The COVR and the
+  known phone were reachable. DCNMC had nine devices and healthy nDPI and
+  capture, with zero socket drops over 1,028 offered packets. The Mac's
+  independent ASK4 Wi-Fi passed HTTPS during and after handoff.
+- Added unfiltered Linux USB inventory, bounded USB kernel messages and
+  focused QEMU USB traces to the isolated fixture. No hardware test was
+  repeated. Nine targeted checks and the emulated USB dry run passed.
+  The production app and physical gateway continue to use VMware.
+
+### 2026-12-04 — USB enumeration qualification preflight
+
+- The earlier root run's `-5 [NOT_FOUND]` log came from the macOS kernel
+  interface lookup. QEMU continues past that result, so it does not establish
+  whether the guest enumerated either USB device. The expected-serial filter
+  in that diagnostic could also hide a device with an unreadable serial.
+- The Ubuntu 24.04 diagnostic kernel exposed both xHCI hubs, but its original
+  image lacked `r8152`, `cdc_ncm`, `ax88179_178a`, and `usbnet`. Verified the
+  matching arm64 Ubuntu `6.8.0-147.147` package against the signed archive
+  metadata. The revised scratch guest loaded the required modules. It
+  enumerated an emulated 480 Mb/s tablet and a 5,000 Mb/s storage device
+  on the intended xHCI ports, with the corresponding QEMU and Linux views.
+- The revised physical harness matches VID/PID, virtual USB topology and
+  original Ethernet MACs. It records full QEMU controller and USB views,
+  unfiltered Linux `lsusb` and `lsusb -t`, sysfs, kernel and link evidence.
+  An observed new USB kernel event can extend the enumeration wait from
+  20 seconds up to a hard 45 seconds per phase. An unsuccessful simultaneous
+  test falls back to separate Realtek and ASIX phases after device release.
+  Eleven targeted checks and the isolated dry run passed.
+- The watcher and rollback procedure are retained. Verified both backup
+  hashes, SQLite integrity, the running VMware gateway, and independent
+  ASK4 Wi-Fi. The next physical handoff requires administrator and downtime
+  approval. No permanent helper was implemented or installed.
+
+### 2026-12-04 — Simultaneous and individual privileged qualification
+
+- The coordinated shutdown began at 16:20:46. QEMU was the exclusive macOS
+  owner and reported attached SuperSpeed devices in all three scenarios.
+  The simultaneous case assigned guest addresses 1 and 2, and each
+  individual case assigned address 1. Control traces recorded successful
+  descriptor transfers, configuration requests, and interface claims for
+  both adapters. All 350 logged asynchronous USB completions returned zero.
+- The guest reporter emitted only its boot inventory before becoming silent.
+  The control traces demonstrate more progress than the guest report shows.
+  The run did not establish Linux Ethernet binding, carrier or bidirectional
+  ARP. None of the three scenarios met the full qualification criteria.
+- QEMU was stopped and VMware restart began at 16:21:52. Reattached both
+  adapters in Fusion. At 16:24:42 the original MACs and addresses were
+  restored. Certificate-verified WAN HTTPS, LAN DNS, COVR reachability,
+  DHCP leases, dashboard, capture and nDPI were verified. Forwarding and
+  the original NAT rule were present. There was no fresh client-side NAT
+  traffic in the verification sample. The Mac's ASK4 Wi-Fi stayed online.
+- Moved scratch Linux diagnostics to a dedicated virtio serial channel
+  outside the login console and added a liveness heartbeat. The revised
+  dry run retained heartbeats after boot and enumerated both emulated USB
+  speeds under xHCI. Twelve targeted checks passed. No physical rerun,
+  privileged helper, or production migration was performed in this turn.

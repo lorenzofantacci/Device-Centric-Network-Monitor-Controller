@@ -1,0 +1,67 @@
+<div data-live data-device="{{ device.device_id if device is defined else '' }}">
+  <section id="live">
+    <div class="section-title">
+      <h2>{{ 'Device throughput' if device is defined else 'Network throughput' }}</h2>
+      <label>Time window
+        <select name="live-window" data-live-window><option value="120">2 minutes</option><option value="600">10 minutes</option></select>
+      </label>
+    </div>
+    <p data-live-status role="status">Waiting for live data.</p>
+    <p data-capture-quality class="notice warning" role="status" hidden></p>
+    <p data-measurement>No successful live measurement.</p>
+    <p data-rates></p>
+    <p class="chart-key">Upload <strong class="upload-key">▲</strong> · Download <strong class="download-key">▼</strong></p>
+    <canvas data-live-chart width="900" height="180" aria-label="Observed upload and download bytes per second"></canvas>
+    <noscript>Live updates need JavaScript. Use Refresh to update the snapshot.</noscript>
+  </section>
+  {% if device is not defined %}
+  <section id="devices" data-devices hidden>
+    <h2>Devices</h2>
+    <div class="inline-form">
+      <label>Search <input name="device-search" data-search type="search" maxlength="128" placeholder="Name, IP, MAC or group"></label>
+      <label>State <select name="device-state" data-state>
+        <option value="">All</option><option value="active">Active</option><option value="recent">Recently active</option>
+        <option value="inactive">Inactive</option><option value="historical">Historical</option>
+      </select></label>
+      <label>Sort <select name="device-sort" data-sort><option value="rate">Current bandwidth</option>
+        <option value="total">Total bytes</option><option value="name">Name</option><option value="seen">Last seen</option>
+      </select></label>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Device</th><th>Group</th><th>State</th><th>Upload</th><th>Download</th><th>Flows</th><th>Last seen</th></tr></thead>
+      <tbody data-rows></tbody>
+    </table></div>
+  </section>
+  {% endif %}
+  <section id="applications">
+    <h2>Active applications and protocols</h2>
+    <p class="note">Bytes in flows currently open, grouped by observed classification.</p>
+    <div class="breakdown"><ul data-apps></ul>
+    <div><h3>Top destinations</h3><ul data-targets></ul></div></div>
+  </section>
+  {% if analytics_enabled %}
+  <section id="history">
+    <div class="section-title"><h2>Traffic history</h2><label>Time window
+      <select name="history-window" data-history-window><option value="1h">1 hour</option><option value="24h">24 hours</option>
+      <option value="7d">7 days</option><option value="30d">30 days</option><option value="90d">90 days</option></select>
+    </label></div>
+    <p data-history-status role="status">Loading retained traffic measurements.</p>
+    <canvas data-history-chart width="900" height="180" aria-label="Measured upload and download bytes per interval"></canvas>
+    <ul data-protocols class="protocol-list"></ul>
+    <a data-export-csv href="{{ url_for('traffic', format='csv', device=device.device_id if device is defined else None) }}">CSV</a>
+    · <a data-export-json href="{{ url_for('traffic', format='json', device=device.device_id if device is defined else None) }}">JSON</a>
+  </section>
+  {% endif %}
+  {% if device is defined %}
+  <section>
+    <h2>Activity timeline</h2>
+    <dl><dt>First discovered</dt><dd>{{ device.first_seen|timestamp }}</dd>
+      <dt>Last observation</dt><dd data-last-seen>{{ device.last_seen|timestamp }}</dd>
+      {% for address in device.address_history[:12] %}
+        <dt>{{ address.ip }} · {{ address.source }}</dt><dd>{{ address.last_seen|timestamp }}</dd>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endif %}
+</div>
+<script defer src="{{ url_for('static', filename='live.js') }}"></script>

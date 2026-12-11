@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Policy editor · DCNMC{% endblock %}
+{% block content %}
+<h1>Policy editor</h1>
+{% if status.pending %}<p class="notice warning">Waiting for kernel verification.</p>{% endif %}
+{% if status.error %}<p class="notice error">{{ status.error }}</p>{% endif %}
+<h2>Activate enforcement</h2>
+<p>Schedule times are UTC. IPv4 forwarding is covered. {% if ipv6 %}IPv6 is covered in both directions on the known LAN MAC.{% else %}Complete IPv6 enforcement is unavailable on this gateway.{% endif %}</p>
+<form class="inline-form" method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="action" value="firewall">
+  <label>Managed restrictions <select name="enabled" aria-label="Managed restrictions">
+    <option value="no" {% if not firewall_on %}selected{% endif %}>Disabled</option>
+    <option value="yes" {% if firewall_on %}selected{% endif %}>Enabled</option>
+  </select></label>
+  <button type="submit">Save restriction activation</button>
+</form>
+<p>Firewall {% if status.firewall.verified %}verified in kernel{% else %}unconfirmed{% endif %}.
+  {{ status.firewall.error or '' }} <a href="{{ url_for('policy_status') }}">Read nftables counters</a>.</p>
+<form class="inline-form" method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="action" value="shaping">
+  <label>Managed bandwidth <select name="enabled" aria-label="Managed bandwidth">
+    <option value="no" {% if not shaping.enabled %}selected{% endif %}>Disabled</option>
+    <option value="yes" {% if shaping.enabled %}selected{% endif %}>Enabled</option>
+  </select></label>
+  <label>Link ceiling Mb/s <input name="ceiling" type="number" min="2" max="10000" value="{{ shaping.ceiling }}" required></label>
+  <label>LAN queue <select name="layout">
+    <option value="preserve" {% if shaping.get('preserve_root', true) %}selected{% endif %}>Preserve existing root queue</option>
+    <option value="dedicated" {% if not shaping.get('preserve_root', true) %}selected{% endif %}>Dedicated LAN with unused root queue</option>
+  </select></label>
+  <button type="submit">Save bandwidth activation</button>
+</form>
+<p>Bandwidth {% if status.shaping.verified %}verified in kernel{% else %}unconfirmed{% endif %}.
+  {{ status.shaping.error or status.shaping.state or '' }}</p>
+{% if status.unshaped_devices %}<p class="notice warning">No LAN MAC for devices {{ status.unshaped_devices|join(', ') }}.</p>{% endif %}
+{% if status.rates %}
+<table><thead><tr><th>LAN MAC</th><th>Desired up / down Mb/s</th><th>Upload counters</th><th>Download counters</th></tr></thead>
+<tbody>{% for rate in status.rates %}
+<tr><td>{{ rate.mac }}</td><td>{{ rate.upload_mbps }} / {{ rate.download_mbps }}</td>
+{% set evidence = (status.shaping.counters or {}).get(rate.mac, {}) %}
+{% for direction in ('upload', 'download') %}
+  {% set counter = evidence.get(direction) %}
+  <td>{% if counter %}{{ counter.bytes|bytes }} · {{ counter.packets }} packets · {{ counter.drops }} drops{% else %}—{% endif %}</td>
+{% endfor %}</tr>
+{% endfor %}</tbody></table>
+{% endif %}
+<h2>{{ 'Edit policy ' ~ edit.rule_id if edit else 'Add a policy' }}</h2>
+<p>Denies combine. A whole-device block overrides limits. For rates, higher priority wins, then an individual rule, then the newest rule ID. Blank rates inherit the next applicable rule. Zero leaves that direction unshaped. HTB priority governs borrowing under contention.</p>
+<form class="inline-form" method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="action" value="save">
+  {% if edit %}<input type="hidden" name="rule_id" value="{{ edit.rule_id }}"><input type="hidden" name="revision" value="{{ revision(edit) }}">{% endif %}
+  <label>Target <select name="scope" required>
+    <option value="">Choose a device or group</option>
+    {% for d in devices %}<option value="d:{{ d.device_id }}" {% if (edit and edit.device == d.device_id) or (not edit and preselected == d.device_id|string) %}selected{% endif %}>Device {{ d.device_id }} · {{ d.display_name }}</option>{% endfor %}
+    {% for group in groups %}<option value="g:{{ group }}" {% if edit and edit.group == group %}selected{% endif %}>Group · {{ group }}</option>{% endfor %}
+  </select></label>
+  <label>Action <select name="kind">
+  {% for kind, label in [('limit','Bandwidth'),('block','Block forwarding'),('quarantine','Quarantine forwarding'),('destination','Block exact destination')] %}
+    <option value="{{ kind }}" {% if edit and edit.kind == kind %}selected{% endif %}>{{ label }}</option>
+  {% endfor %}</select></label>
+  <label>Priority <input name="priority" type="number" min="0" max="100" value="{{ edit.priority if edit else 50 }}" required></label>
+  <label>Start UTC <input name="starts" type="datetime-local" value="{{ utc_value(edit.starts) if edit else '' }}"></label>
+  <label>End UTC <input name="ends" type="datetime-local" value="{{ utc_value(edit.ends) if edit else '' }}"></label>
+  <label>Upload Mb/s <input name="upload" type="number" min="0" max="10000" value="{{ edit.upload if edit and edit.upload is not none else '' }}"></label>
+  <label>Download Mb/s <input name="download" type="number" min="0" max="10000" value="{{ edit.download if edit and edit.download is not none else '' }}"></label>
+  <label>Exact destination IP <input name="destination" maxlength="64" value="{{ edit.destination if edit else '' }}"></label>
+  <label>Optional observed DNS name <input name="evidence" maxlength="253" value="{{ edit.evidence if edit else '' }}"></label>
+  <button type="submit">Save desired policy</button>
+</form>
+<p>Quarantine blocks forwarded traffic. Local gateway and same-LAN traffic are outside its scope. A DNS name is evidence for an expiring exact-IP restriction. The rule may affect other names sharing that IP. DNS changes, encrypted DNS, VPNs and application traffic can evade that mapping.</p>
+<h2>Desired policies</h2>
+<table><thead><tr><th>Rule</th><th>Target</th><th>Window</th><th>Priority</th><th>Change</th></tr></thead><tbody>
+{% for rule in rules %}<tr>
+<td>{{ rule.kind }} {{ rule.destination }} {% if rule.evidence %}({{ rule.evidence }}){% endif %}{% if rule.kind == 'limit' %} {{ rule.upload if rule.upload is not none else 'inherit' }} / {{ rule.download if rule.download is not none else 'inherit' }} Mb/s{% endif %}</td>
+<td>{{ 'Device ' ~ rule.device if rule.device else rule.group }}</td>
+<td>{{ rule.starts|timestamp if rule.starts is not none else 'Immediately' }} → {{ rule.ends|timestamp if rule.ends is not none else 'Open' }} · {{ 'In window' if rule.active(now) else 'Outside window' }}</td>
+<td>{{ rule.priority }}</td>
+<td><a href="{{ url_for('operator_policies', edit=rule.rule_id) }}">Edit</a>
+<form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="rule_id" value="{{ rule.rule_id }}"><input type="hidden" name="revision" value="{{ revision(rule) }}"><button name="action" value="remove">Remove</button></form></td>
+</tr>{% else %}<tr><td colspan="5">No saved policies.</td></tr>{% endfor %}</tbody></table>
+<h2>Groups</h2>
+<p>{{ groups|join(', ') or 'No groups yet' }}. Assign members on their device pages.</p>
+<form class="inline-form" method="post"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <label>Group name <input name="name" maxlength="48" required></label><button name="action" value="group">Create group</button>
+</form>
+<h2>Audit and recovery history</h2>
+<table><thead><tr><th>Time</th><th>Action</th><th>Details</th></tr></thead><tbody>
+{% for occurred, action, detail in audit %}<tr><td>{{ occurred|timestamp }}</td><td>{{ action }}</td><td>{{ detail }}</td></tr>
+{% else %}<tr><td colspan="3">No recorded activity.</td></tr>{% endfor %}</tbody></table>
+{% endblock %}

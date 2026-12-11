@@ -153,6 +153,88 @@ class TrackerTests(unittest.TestCase):
         network = tracker.network_snapshot(now=2)
         self.assertEqual(len(network.devices), 2)
         self.assertEqual(network.active_flow_count, 2)
+        by_ip = {device.current_ip: device for device in network.devices}
+        self.assertEqual(by_ip["10.0.10.11"].active_flow_count, 1)
+        self.assertEqual(by_ip["10.0.10.12"].active_flow_count, 1)
+        self.assertEqual(by_ip["10.0.10.11"].active_flows[0].device_ip, "10.0.10.11")
+        self.assertEqual(by_ip["10.0.10.12"].active_flows[0].device_ip, "10.0.10.12")
+
+    def test_network_snapshot_groups_recent_flows_per_device(self) -> None:
+        tracker = TrafficTracker(monitor_config())
+        tracker.process(packet(1, "10.0.10.11", "198.51.100.10", flags=0x02))
+        tracker.process(
+            packet(
+                2,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x12,
+            )
+        )
+        tracker.process(packet(3, "10.0.10.11", "198.51.100.10", flags=0x11))
+        tracker.process(
+            packet(
+                4,
+                "198.51.100.10",
+                "10.0.10.11",
+                sport=443,
+                dport=50000,
+                flags=0x11,
+            )
+        )
+        tracker.process(
+            packet(
+                5,
+                "10.0.10.12",
+                "198.51.100.20",
+                sport=50001,
+                flags=0x02,
+                src_mac="02:00:00:00:00:12",
+            )
+        )
+        tracker.process(
+            packet(
+                6,
+                "198.51.100.20",
+                "10.0.10.12",
+                sport=443,
+                dport=50001,
+                flags=0x12,
+                src_mac="02:00:00:00:00:01",
+                dst_mac="02:00:00:00:00:12",
+            )
+        )
+        tracker.process(
+            packet(
+                7,
+                "10.0.10.12",
+                "198.51.100.20",
+                sport=50001,
+                flags=0x11,
+                src_mac="02:00:00:00:00:12",
+            )
+        )
+        tracker.process(
+            packet(
+                8,
+                "198.51.100.20",
+                "10.0.10.12",
+                sport=443,
+                dport=50001,
+                flags=0x11,
+                src_mac="02:00:00:00:00:01",
+                dst_mac="02:00:00:00:00:12",
+            )
+        )
+        by_ip = {
+            device.current_ip: device
+            for device in tracker.network_snapshot(now=9).devices
+        }
+        self.assertEqual(len(by_ip["10.0.10.11"].recent_flows), 1)
+        self.assertEqual(len(by_ip["10.0.10.12"].recent_flows), 1)
+        self.assertEqual(by_ip["10.0.10.11"].recent_flows[0].device_ip, "10.0.10.11")
+        self.assertEqual(by_ip["10.0.10.12"].recent_flows[0].device_ip, "10.0.10.12")
 
     def test_tcp_handshake_and_fin_closure(self) -> None:
         tracker = TrafficTracker(monitor_config())

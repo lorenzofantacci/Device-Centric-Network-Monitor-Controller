@@ -99,6 +99,18 @@ An infinite dnsmasq lease (`0` expiry) remains current until replaced. The
 worker only reads the file and reports read errors through service status and
 health.
 
+Identity state is bounded and configurable. `[monitor].device_capacity` (default
+4096) caps logical devices; when the capacity is reached, stale devices without a
+current address, an active lease, or a desired-policy anchor are pruned
+oldest-first, and only if none can be pruned is the new identity refused (the
+frame stays real traffic but creates no identity). `[monitor].
+packet_current_address_seconds` (default 3600, `0` disables) releases a
+packet-sourced current address that has not been re-observed within the horizon;
+the address row is kept as history. DHCP-leased addresses follow their lease and
+devices with desired policy are always exempt, so a silent blocked device stays
+blocked on its last known address. Lease and current-address expirations run in
+the expiry worker and reconcile desired policy when an address claim changes.
+
 ## Byte accounting
 
 Every directional byte total sums the IPv4 `Total Length` field (`ip.len` in

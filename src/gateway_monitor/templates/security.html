@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Security events · DCNMC{% endblock %}
+{% block content %}
+<h1>Security events</h1>
+<p class="note">These are observations for review. Busy, benign devices can trigger heuristics. Events do not change blocking policy.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Time</th><th>Device</th><th>Observation</th><th>Severity</th><th>Confidence</th><th>Evidence</th><th>Review</th></tr></thead>
+  <tbody>{% for event in events %}<tr>
+    <td>{{ event.observed_at|timestamp }}</td>
+    <td><a href="{{ url_for('device_detail', device_identifier=event.device_id) }}">Device {{ event.device_id }}</a></td>
+    <td>{{ event.kind|replace('_', ' ') }}</td><td>{{ event.severity }}</td><td>{{ event.confidence }}</td>
+    <td>{% for key, value in event.evidence.items() %}<div>{{ key }}: {{ value }}</div>{% endfor %}</td>
+    <td>{{ event.disposition }}{% if event.disposition != 'dismissed' %}
+      <form method="post" action="{{ url_for('security_update', event_id=event.event_id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% if event.disposition == 'open' %}<button name="action" value="acknowledged">Acknowledge</button>{% endif %}
+        <button name="action" value="dismissed" class="button secondary">Dismiss</button>
+      </form>{% endif %}</td>
+  </tr>{% else %}<tr><td colspan="7">No recorded security events.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if profiles %}
+<h2>Device activity baselines</h2>
+<table><thead><tr><th>Device</th><th>Learned active minutes</th>
+  <th>Connections per active minute</th><th>Deviation</th></tr></thead>
+<tbody>{% for profile in profiles %}<tr>
+  <td><a href="{{ url_for('device_detail', device_identifier=profile.device_id) }}">Device {{ profile.device_id }}</a></td>
+  <td>{{ profile.minutes }}</td><td>{{ profile.mean }}</td>
+  <td>{{ profile.deviation }}</td></tr>{% endfor %}</tbody></table>
+{% endif %}
+{% endblock %}

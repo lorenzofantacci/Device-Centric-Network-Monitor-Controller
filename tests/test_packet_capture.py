@@ -16,6 +16,63 @@ from gateway_monitor.packet import normalize_packet
 
 
 class PacketNormalizationTests(unittest.TestCase):
+    def test_live_header_path_matches_replay_and_avoids_dissecting_plain_ip(self):
+        from gateway_monitor import packet as decoder
+
+        src, dst = "02:00:00:00:00:11", "02:00:00:00:00:01"
+        cases = (
+            Ether(src=src, dst=dst)
+            / IP(src="10.0.10.11", dst="198.51.100.2")
+            / TCP(sport=50900, dport=443, flags="SAN", seq=5, ack=9)
+            / Raw(b"tls"),
+            Ether(src=src, dst=dst)
+            / Dot1AD(vlan=8)
+            / Dot1Q(vlan=9)
+            / IPv6(src="fd01::1", dst="2001:db8::1")
+            / UDP(sport=50900, dport=443)
+            / Raw(b"quic"),
+        )
+        for pkt in cases:
+            raw = bytes(pkt)
+            replay = Ether(raw)
+            replay.time = 1000.1
+            expected = normalize_packet(replay, include_ipv6=True)
+            with patch.object(
+                decoder,
+                "_decode_complex_frame",
+                side_effect=AssertionError("slow path"),
+                create=True,
+            ):
+                actual, l3 = decoder.decode_live_frame(raw, 1000.1, include_ipv6=True)
+            self.assertEqual(actual, expected)
+            self.assertEqual(bytes(l3), bytes(replay[IP]) if IP in replay else b"")
+
+    def test_live_loss_interval_survives_socket_reopen(self):
+        import struct
+
+        source = LivePacketSource("lan0")
+        with (
+            patch("gateway_monitor.capture.conf.L2listen") as listen,
+            patch("gateway_monitor.capture.socket.if_nametoindex", return_value=7),
+            patch("gateway_monitor.capture.sniff") as sniff,
+        ):
+            listen.return_value.closed = False
+            for offered, drops in ((12, 3), (18, 0)):
+                stop = Event()
+                sniff.side_effect = lambda **kwargs: stop.set()
+                listen.return_value.ins.getsockopt.side_effect = [
+                    bytes(8),
+                    8192,
+                    struct.pack("=II", offered, drops),
+                ]
+                source.run(list().append, stop)
+        self.assertEqual(source.socket_stats.dropped_packets, 0)
+        self.assertEqual(source.last_capture_loss.offered_packets, 12)
+        self.assertEqual(source.last_capture_loss.dropped_packets, 3)
+        self.assertLessEqual(
+            source.last_capture_loss.start, source.last_capture_loss.end
+        )
+
     def test_normalizes_tcp_and_uses_ip_length(self) -> None:
         packet = (
             Ether(src="02:00:00:00:00:11", dst="02:00:00:00:00:01")
@@ -173,10 +230,97 @@ class PcapReplayTests(unittest.TestCase):
                     prn(candidate)
             stop.set()
 
-        with patch("gateway_monitor.capture.sniff", side_effect=fake_sniff):
+        with (
+            patch("gateway_monitor.capture.conf.L2listen") as listener_factory,
+            patch("gateway_monitor.capture.socket.if_nametoindex", return_value=7),
+            patch("gateway_monitor.capture.sniff", side_effect=fake_sniff),
+        ):
+            listener = listener_factory.return_value
+            listener.closed = False
+            listener.ins.getsockopt.return_value = bytes(8)
             result = LivePacketSource("lan0").run(seen.append, stop)
+        listener.close.assert_called_once_with()
         self.assertEqual(result.packets_seen, 2)
         self.assertEqual(seen, [outer, vlan])
+
+    def test_live_capture_keeps_one_socket_and_accumulates_drop_counters(self):
+        import struct
+
+        stop = Event()
+        source = LivePacketSource("lan0")
+
+        with (
+            patch("gateway_monitor.capture.conf.L2listen") as listener_factory,
+            patch("gateway_monitor.capture.socket.if_nametoindex", return_value=7),
+            patch("gateway_monitor.capture.sniff") as sniff,
+        ):
+            listener = listener_factory.return_value
+            listener.closed = False
+            listener.ins.setsockopt.side_effect = [None, PermissionError(), None]
+            listener.ins.getsockopt.side_effect = [
+                bytes(8),
+                425984,
+                struct.pack("=II", 4, 1),
+                struct.pack("=II", 9, 3),
+            ]
+
+            def poll(**_kwargs):
+                if sniff.call_count == 2:
+                    stop.set()
+
+            sniff.side_effect = poll
+            source.run([].append, stop)
+        listener_factory.assert_called_once_with(iface="lan0", nofilter=1)
+        self.assertEqual(
+            [call.kwargs["opened_socket"] for call in sniff.call_args_list],
+            [listener, listener],
+        )
+        self.assertEqual(listener.ins.setsockopt.call_count, 3)
+        self.assertEqual(source.kernel_capture_drops, 4)
+        self.assertEqual(source.socket_stats.offered_packets, 13)
+        self.assertEqual(source.socket_stats.receive_buffer_bytes, 425984)
+        self.assertLessEqual(
+            source.socket_stats.opened_at, source.socket_stats.sampled_at
+        )
+        listener.close.assert_called_once_with()
+
+    def test_live_capture_reopens_when_the_interface_index_changes(self):
+        stop = Event()
+        source = LivePacketSource("lan0")
+
+        with (
+            patch("gateway_monitor.capture.conf.L2listen") as open_listener,
+            patch("gateway_monitor.capture.conf.ifaces.reload") as reload_interfaces,
+            patch(
+                "gateway_monitor.capture.socket.if_nametoindex",
+                side_effect=[7, 8, 8, 8],
+            ),
+            patch("gateway_monitor.capture.sniff") as sniff,
+            patch.object(stop, "wait", return_value=False) as backoff,
+        ):
+            listener = open_listener.return_value
+            listener.closed = False
+            listener.ins.getsockopt.side_effect = [
+                bytes(8),
+                425984,
+                bytes(8),
+                425984,
+                bytes(8),
+            ]
+
+            def poll(**_kwargs):
+                if sniff.call_count == 2:
+                    stop.set()
+
+            sniff.side_effect = poll
+            self.assertTrue(source.run([].append, stop).stopped)
+
+        backoff.assert_called_once_with(1)
+        self.assertEqual(open_listener.call_count, 2)
+        reload_interfaces.assert_called_once_with()
+        self.assertEqual(source.socket_generations, 2)
+        self.assertIsNone(source.capture_error)
+        self.assertEqual(listener.close.call_count, 2)
 
 
 if __name__ == "__main__":

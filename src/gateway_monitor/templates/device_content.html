@@ -1,0 +1,242 @@
+<article data-device-panel>
+  {% if not embedded %}<div class="title-row">
+    <div>
+      <p><a href="{{ url_for('index') }}">← Network</a></p>
+      <h1>{{ device.display_name }}</h1>
+      <p>MAC: {{ device.mac or 'unavailable' }} · Current IP: {{ device.current_ip or 'none' }} · last seen {{ device.last_seen|timestamp }}</p>
+      <p>Observed DHCP hostname: {{ device.dhcp_hostname or 'unavailable' }}</p>
+      {% if device.previous_ips %}<p>Previous IP observations: {% for ip in device.previous_ips %}<code>{{ ip }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    </div>
+    <a class="button secondary" href="{{ url_for('device_detail', device_identifier=device.device_id) }}">Refresh</a>
+  </div>
+
+  {% endif %}
+  <section class="metrics">
+    {% if embedded %}
+    <div><span>Total upload observed</span><strong>{{ device.upload_bytes|bytes }}</strong></div>
+    <div><span>Total download observed</span><strong>{{ device.download_bytes|bytes }}</strong></div>
+    {% else %}
+    <div><span>Upload</span><strong>{{ device.upload_bytes_per_second|rate }}</strong><small>{{ device.upload_bytes|bytes }} total</small></div>
+    <div><span>Download</span><strong>{{ device.download_bytes_per_second|rate }}</strong><small>{{ device.download_bytes|bytes }} total</small></div>
+    {% endif %}
+    <div><span>Packets ↑ / ↓</span><strong>{{ device.upload_packets }} / {{ device.download_packets }}</strong></div>
+    <div><span>Active flows</span><strong>{{ device.active_flow_count }}</strong></div>
+  </section>
+
+  <details class="disclosure"><summary>Identity and profile</summary>
+  <section>
+    <div class="section-title"><h2>Identity evidence</h2><span>observations, not permanent identity claims</span></div>
+    <p>Logical ID: <code>{{ device.stable_id }}</code> · first seen {{ device.first_seen|timestamp }}</p>
+    <p>{{ identity_evidence.inference }} · Confidence {{ identity_evidence.confidence }}.</p>
+    {% if identity_evidence.evidence %}
+    <dl>{% for label, text in identity_evidence.evidence %}<dt>{{ label }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
+    {% endif %}
+    {% if linked_identities %}
+    <ul>{% for related, note in linked_identities %}
+      <li><a href="{{ url_for('device_detail', device_identifier=related) }}">Associated record {{ related }}</a> · {{ note }}
+      {% if not replay %}<form class="inline-form" method="post" action="{{ url_for('device_association', device_id=device.device_id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="related" value="{{ related }}">
+        <button name="action" value="unlink">Remove association</button>
+      </form>{% endif %}</li>
+    {% endfor %}</ul>
+    {% endif %}
+    {% if not replay %}
+    <form class="inline-form" method="post" action="{{ url_for('device_association', device_id=device.device_id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label>Related device ID <input type="number" min="1" name="related" required></label>
+      <label>Evidence for association <input name="note" maxlength="160" required></label>
+      <button name="action" value="link">Associate records</button>
+    </form>
+    <p>Associations preserve separate history, MAC addresses and policies.</p>
+    {% endif %}
+    {% if device.ipv6_addresses %}
+    <p>Observed IPv6 addresses: {{ device.ipv6_addresses|join(', ') }}.
+       Captured IPv6 upload {{ device.ipv6_upload_bytes|bytes }},
+       download {{ device.ipv6_download_bytes|bytes }}.</p>
+    {% endif %}
+    {% if device.observed_hostnames %}<p>Observed DHCP hostname history: {% for hostname in device.observed_hostnames %}<code>{{ hostname }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Client IP</th><th>Relationship</th><th>Last evidence source</th><th>First seen</th><th>Last seen</th><th>Lease expiry</th></tr></thead>
+        <tbody>
+          {% for address in device.address_history %}
+            <tr>
+              <td>{{ address.ip }}</td>
+              <td>{% if address.current %}<span class="tag">current</span>{% else %}<span class="tag warning">historical</span>{% endif %}</td>
+              <td>{{ address.source }}</td>
+              <td>{{ address.first_seen|timestamp }}</td>
+              <td>{{ address.last_seen|timestamp }}</td>
+              <td>{% if address.lease_expires_at is none %}—{% else %}{{ address.lease_expires_at|timestamp }}{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if not replay %}
+    <form class="inline-form" method="post" action="{{ url_for('profile', device_id=device.device_id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label>Device name <input name="alias" maxlength="64" value="{{ alias }}"></label>
+      <label>Group <input name="group" maxlength="48" value="{{ group }}"></label>
+      <button type="submit">Save profile</button>
+    </form>
+  {% endif %}
+  </details>
+  {% if not embedded %}{% include "live.html" %}{% endif %}
+  <p><a href="{{ url_for('connections', device=device.device_id) }}">Search completed connections</a> ·
+    <a href="{{ url_for('security', device=device.device_id) }}">Security observations</a></p>
+
+  <details class="disclosure"><summary>Restrictions and policy</summary>
+  <section>
+    <div class="section-title"><h2>Network restriction</h2></div>
+    {% if operator_available %}<p><a href="{{ url_for('operator_policies', device=device.device_id) }}">Set bandwidth, schedule a rule or quarantine this device</a></p>{% endif %}
+    <p class="note">IPv4 controls apply to forwarded traffic on the configured LAN.
+      {% if policy.ipv6_inbound %}
+      IPv6 restrictions cover forwarded traffic to and from the known LAN MAC.
+      Gateway-local traffic and traffic from other MACs are outside coverage.
+      {% elif policy.ipv6_mac_block %}
+      Device blocks also cover forwarded IPv6 sent from its known LAN MAC.
+      Inbound IPv6, other MAC addresses and gateway-local traffic are outside coverage.
+      {% else %}
+      IPv6 and gateway-local traffic are outside coverage.
+      {% endif %}
+    </p>
+    {% if policy.enforcement_available %}
+      {% if not policy.enforcement_synchronized %}
+        <div class="notice error">Desired policy is not confirmed in nftables: {{ policy.enforcement_error or 'reconciliation has not completed' }}.</div>
+        <p>Last confirmed device state:
+          {% if applied_device_blocked is none %}<strong>unknown</strong>{% elif applied_device_blocked %}<strong>blocked</strong>{% else %}<strong>allowed</strong>{% endif %}.
+        </p>
+        <p>Last confirmed destination blocks:
+          {% if applied_blocked_destinations is none %}<strong>unknown</strong>{% elif applied_blocked_destinations %}{% for destination in applied_blocked_destinations|sort %}<code>{{ destination }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<strong>none</strong>{% endif %}.
+        </p>
+      {% endif %}
+      <form method="post" action="{{ url_for('device_restriction', device_identifier=device.device_id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% if device.device_id in policy.managed_blocks %}
+          <span class="tag">Managed device restriction</span>
+        {% elif device_blocked %}
+          <input type="hidden" name="action" value="unblock">
+          <button class="button" type="submit">Remove desired device block</button>
+        {% else %}
+          <input type="hidden" name="action" value="block">
+          <button class="button danger" type="submit">Block forwarded traffic</button>
+        {% endif %}
+        {% if policy.enforcement_synchronized and device_blocked and applied_device_blocked %}
+          <span class="tag danger">Forwarded IPv4 blocked</span>
+        {% elif policy.enforcement_synchronized and device_blocked %}
+          <span class="tag warning">blocked when a current IP is observed</span>
+        {% elif not policy.enforcement_synchronized %}
+          <span class="tag warning">desired state not confirmed</span>
+        {% endif %}
+      </form>
+      {% if policy.enforcement_synchronized and device.mac in policy.ipv6_blocked_macs %}
+      <p>Forwarded {{ 'inbound and outbound' if policy.ipv6_inbound else 'outbound' }}
+         IPv6 blocked for <code>{{ device.mac }}</code>.</p>
+      {% endif %}
+      <form class="inline-form" method="post" action="{{ url_for('destination_restriction', device_identifier=device.device_id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="block">
+        <label>Exact destination {{ 'IP' if policy.ipv6_inbound else 'IPv4' }}
+          <input name="destination" required placeholder="198.51.100.10"></label>
+        <button class="button danger" type="submit">Block destination</button>
+      </form>
+      {% if blocked_destinations %}
+        <ul class="policies">
+          {% for destination in blocked_destinations|sort %}
+            <li><code>{{ destination }}</code>
+              {% if not policy.enforcement_synchronized %}
+                {% if applied_blocked_destinations is none %}<span class="tag warning">applied state unknown</span>{% elif destination in applied_blocked_destinations %}<span class="tag">last confirmed applied</span>{% else %}<span class="tag warning">not confirmed applied</span>{% endif %}
+              {% endif %}
+              <form method="post" action="{{ url_for('destination_restriction', device_identifier=device.device_id) }}">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="destination" value="{{ destination }}">
+                <input type="hidden" name="action" value="unblock">
+                <button class="link-button" type="submit">remove</button>
+              </form>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% else %}
+      <p>Enforcement is disabled in configuration. Controls do not store pretend policy. Existing <code>inet dcnmc</code> kernel rules are not inspected or removed; inspect or remove them explicitly before assuming traffic is unrestricted.</p>
+    {% endif %}
+  </section>
+
+  </details>
+  <details class="disclosure"><summary>Applications, destinations and connections</summary>
+  <section>
+    <h2>Current protocols / applications</h2>
+    <p>IP bytes in current active flows only, since each flow began. DNS context is separate evidence. Classification does not establish browser history or content consumption.</p>
+    {% if not diagnostics.classification.healthy %}<p class="notice error">Classification degraded. See <a href="/healthz">health diagnostics</a>.</p>{% endif %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>nDPI master protocol</th><th>nDPI application protocol</th><th>Active flows</th><th>IP bytes ↑ + ↓</th><th>Source</th></tr></thead>
+      <tbody>{% for service in services %}<tr><td>{{ service.master or '—' }}</td><td>{{ service.application or 'Unclassified' }}</td><td>{{ service.flows }}</td><td>{{ service.ip_bytes|bytes }}</td><td>{{ service.engine }} {{ service.version or '' }}</td></tr>{% else %}<tr><td colspan="5">No active flows.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Active flows</h2><span>TCP/UDP metadata, not payload streams</span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Protocol</th><th>Remote endpoint</th><th>nDPI evidence</th><th>Status</th><th>↑ packets / bytes</th><th>↓ packets / bytes</th><th>Duration</th></tr></thead>
+        <tbody>
+          {% for flow in device.active_flows %}
+            <tr>
+              <td><a href="{{ url_for('flow_detail', device_identifier=device.device_id, flow_id=flow.flow_id) }}">{{ flow.protocol }}</a></td>
+              <td>{{ flow.remote_ip }}:{{ flow.remote_port }}<small>observed client IP: {{ flow.device_ip }}</small>{% if flow.dns_name %}<small>observed DNS: {{ flow.dns_name }}</small>{% endif %}</td>
+              <td>{% include "classification.html" %}</td>
+              <td><span class="tag">{{ flow.status }}</span></td>
+              <td>{{ flow.upload_packets }} / {{ flow.upload_bytes|bytes }}</td>
+              <td>{{ flow.download_packets }} / {{ flow.download_bytes|bytes }}</td>
+              <td>{{ flow.duration_seconds|duration }}</td>
+            </tr>
+          {% else %}<tr><td colspan="7">No active TCP/UDP flows.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Top destinations</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Address</th><th>Observed DNS context</th><th>Packets</th><th>IP bytes</th><th>Last seen</th></tr></thead>
+        <tbody>
+          {% for destination in device.destinations[:20] %}
+            <tr><td>{{ destination.address }}</td><td>{{ destination.dns_name or '—' }}</td><td>{{ destination.packets }}</td><td>{{ destination.ip_bytes|bytes }}</td><td>{{ destination.last_seen|timestamp }}</td></tr>
+          {% else %}<tr><td colspan="5">No destinations observed.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if device.recent_flows %}
+    <section>
+      <div class="section-title"><h2>Recently completed/expired flows</h2></div>
+      <ul class="flow-list">
+        {% for flow in device.recent_flows[:20] %}
+          <li><a href="{{ url_for('flow_detail', device_identifier=device.device_id, flow_id=flow.flow_id) }}">{{ flow.protocol }} {{ flow.remote_ip }}:{{ flow.remote_port }}</a><span>client IP {{ flow.device_ip }} · {{ flow.status }} · {{ (flow.upload_bytes + flow.download_bytes)|bytes }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  <section>
+    <h2>Persistent completed flow history</h2>
+    {% if diagnostics.history.enabled %}
+      <p>Latest 100 completed summaries for this device. Global retention: {{ diagnostics.history.retention_days }} days / {{ diagnostics.history.max_rows }} rows. Survives restart; live counters above reset.</p>
+      {% if not diagnostics.history.healthy %}<p class="notice error">History storage degraded; summaries may be missing.</p>{% endif %}
+      <div class="table-wrap"><table>
+      <thead><tr><th>Last seen / reason</th><th>Observed endpoints</th><th>DNS context</th><th>nDPI evidence</th><th>↑ / ↓ IP bytes</th></tr></thead>
+      <tbody>{% for flow in history %}<tr>
+      <td><a href="{{ url_for('history_detail', device_id=device.device_id, history_id=flow.history_id) }}">{{ flow.last_seen|timestamp }}</a><small>{{ flow.status }}</small></td>
+      <td>{{ flow.protocol }} {{ flow.remote_ip }}:{{ flow.remote_port }}<small>client {{ flow.device_ip }}:{{ flow.device_port }}</small></td>
+      <td>{{ flow.dns_name or 'unavailable' }}</td><td>{% include "classification.html" %}</td>
+      <td>{{ flow.upload_bytes|bytes }} / {{ flow.download_bytes|bytes }}</td>
+      </tr>{% else %}<tr><td colspan="5">No persisted completed flows.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    {% else %}<p>Persistent history disabled.</p>{% endif %}
+  </section>
+  </details>
+</article>

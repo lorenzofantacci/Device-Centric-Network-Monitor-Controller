@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Connections · DCNMC{% endblock %}
+{% block content %}
+<h1>Completed connections</h1>
+{% if not history_enabled %}<p>Completed-flow storage is disabled.</p>{% else %}
+<form class="inline-form">
+  {% if device_id %}<input type="hidden" name="device" value="{{ device_id }}">{% endif %}
+  <label>Search <input name="q" maxlength="128" type="search" value="{{ term }}" placeholder="Address, protocol, DNS or application"></label>
+  <button type="submit">Search</button>
+</form>
+<p class="note">Up to 200 matches from the latest 10,000 retained summaries. Times are UTC.</p>
+<p><a href="{{ url_for('connections', q=term, device=device_id, format='csv') }}">CSV</a>
+  · <a href="{{ url_for('connections', q=term, device=device_id, format='json') }}">JSON</a></p>
+{% if apps %}
+<section><h2>Application bytes in these results</h2>
+<ul class="protocol-list">{% for name, size in apps %}<li>{{ name }} · {{ size|bytes }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<div class="table-wrap"><table>
+  <thead><tr><th>Last seen</th><th>Device IP</th><th>Destination</th><th>Protocol</th><th>Application</th><th>DNS context</th><th>Upload</th><th>Download</th></tr></thead>
+  <tbody>{% for row in rows %}<tr>
+    <td><a href="{{ url_for('history_detail', device_id=row.device_id, history_id=row.history_id) }}">{{ row.last_seen|timestamp }}</a></td>
+    <td>{{ row.device_ip }}</td><td>{{ row.remote_ip }}:{{ row.remote_port }}</td><td>{{ row.protocol }}</td>
+    <td>{{ row.classification.application_protocol or row.classification.master_protocol or 'Unclassified' }}</td>
+    <td>{{ row.dns_name or '—' }}</td><td>{{ row.upload_bytes|bytes }}</td><td>{{ row.download_bytes|bytes }}</td>
+  </tr>{% else %}<tr><td colspan="8">No completed connections match.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% endblock %}
