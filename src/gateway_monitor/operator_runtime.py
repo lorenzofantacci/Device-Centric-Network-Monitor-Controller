@@ -36,6 +36,7 @@ class OperatorRuntime:
         self._thread = Thread(target=self._run, name="dcnmc-operator", daemon=True)
         self._state: dict = {}
         self._epoch = 0
+        self._reconciled_epoch = 0
         self._seen_generation = 0
         self._last_health: tuple | None = None
         self.capture_loss_history = store.get("capture_loss_history", [])
@@ -56,6 +57,8 @@ class OperatorRuntime:
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
+        if self._thread.ident is None:
+            return
         self._thread.join(10)
         if self._thread.is_alive():
             raise RuntimeError("operator reconciliation did not stop")
@@ -67,7 +70,11 @@ class OperatorRuntime:
         self._wake.set()
 
     def save(self, rule: Rule, replace_id: int | None, revision: str) -> None:
-        if rule.device is not None:
+        shared_database = (
+            str(self.store.path) != ":memory:"
+            and self.store.path.resolve() == self.identities.path.resolve()
+        )
+        if not shared_database and rule.device is not None:
             self.identities.device(rule.device)
         if rule.destination:
             rule = replace(
@@ -76,8 +83,21 @@ class OperatorRuntime:
                     rule.destination
                 ),
             )
-        self.store.save(rule, replace_id=replace_id, expected=revision)
+        self.store.save(
+            rule, replace_id=replace_id, expected=revision,
+            require_existing_device=shared_database,
+        )
         self.changed()
+
+    def desired(self, now: float):
+        rules = self.store.rules()
+        macs, groups = self.identities.policy_targets()
+        missing = [
+            {"rule_id": rule.rule_id, "device_id": rule.device}
+            for rule in rules if rule.device is not None and rule.device not in macs
+        ]
+        valid = tuple(rule for rule in rules if rule.device is None or rule.device in macs)
+        return resolve(valid, groups, now), macs, missing
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -99,6 +119,7 @@ class OperatorRuntime:
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            self._wake.clear()
             try:
                 self.tick(time.time())
             except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
@@ -107,7 +128,6 @@ class OperatorRuntime:
                     self._state["pending"] = True
                     self._state["error"] = str(exc)
             self._wake.wait(2)
-            self._wake.clear()
 
     def tick(self, now: float) -> None:
         with self._lock:
@@ -138,8 +158,7 @@ class OperatorRuntime:
         if not self.source.capture_ready:
             return
 
-        rules = self.store.rules()
-        wanted = resolve(rules, self.identities.groups() if rules else {}, now)
+        wanted, macs, invalid_targets = self.desired(now)
         firewall_on = self.store.get("firewall_enabled", False)
         shape = self.store.get("shaping", {"enabled": False, "ceiling": 1000})
         reapply = generation != self._seen_generation
@@ -155,7 +174,11 @@ class OperatorRuntime:
         try:
             # Let address-change reconciliation keep the projection current in
             # between scheduler ticks. Check the actual kernel independently.
-            self.firewall.project_managed(blocks, destinations, reapply=reapply)
+            self.firewall.project_managed(
+                blocks, destinations,
+                reapply=reapply or epoch != self._reconciled_epoch,
+            )
+            self._reconciled_epoch = epoch
             if self.firewall.controller is not None and (
                 audit_due or reapply or self._last_firewall != firewall_key
             ):
@@ -173,7 +196,7 @@ class OperatorRuntime:
         except PolicyError as exc:
             self._firewall_observation = {"verified": False, "error": str(exc)}
 
-        rates = self._rates(wanted.rates) if shape["enabled"] else ()
+        rates = self._rates(wanted.rates, macs) if shape["enabled"] else ()
         preserve_root = shape.get("preserve_root", True)
         shape_key = (shape["enabled"], shape["ceiling"], rates, preserve_root)
         if allow_retry or shape_key != self._shape_key:
@@ -192,39 +215,42 @@ class OperatorRuntime:
             "effective_blocks": blocks,
             "effective_destinations": destinations,
             "rates": [asdict(rate) for rate in rates],
+            "invalid_targets": invalid_targets,
+            "invalid_legacy_targets": self.firewall.missing_logical_targets(macs),
             "unshaped_devices": [
                 device
                 for device, up, down, _ in wanted.rates
                 if (up or down)
                 and shape["enabled"]
-                and self.identities.device(device).mac is None
+                and macs[device] is None
             ],
             "pending": False,
         }
         with self._lock:
-            for kind in ("firewall", "shaping"):
-                before = self._state.get(kind, {})
-                after = updated[kind]
-                if (before.get("verified"), before.get("error")) != (
-                    after.get("verified"),
-                    after.get("error"),
-                ):
-                    self.store.audit(
-                        "Enforcement observed",
-                        {
-                            "subsystem": kind,
-                            "verified": after.get("verified"),
-                            "error": after.get("error"),
-                        },
-                    )
+            previous = self._state
             updated["pending"] = self._epoch != epoch
             self._state = updated
+        for kind in ("firewall", "shaping"):
+            before = previous.get(kind, {})
+            after = updated[kind]
+            if (before.get("verified"), before.get("error")) != (
+                after.get("verified"),
+                after.get("error"),
+            ):
+                self.store.audit(
+                    "Enforcement observed",
+                    {
+                        "subsystem": kind,
+                        "verified": after.get("verified"),
+                        "error": after.get("error"),
+                    },
+                )
 
-    def _rates(self, decisions) -> tuple[DeviceRate, ...]:
+    def _rates(self, decisions, macs: dict[int, str | None]) -> tuple[DeviceRate, ...]:
         result = {}
         for device, up, down, priority in decisions:
             if up or down:
-                mac = self.identities.device(device).mac
+                mac = macs[device]
                 if mac is not None:
                     result[mac] = DeviceRate(mac, up, down, priority)
         return tuple(result[mac] for mac in sorted(result))

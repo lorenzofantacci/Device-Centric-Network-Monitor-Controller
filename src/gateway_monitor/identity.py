@@ -8,6 +8,7 @@ devices at different times.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -162,6 +163,8 @@ class IdentityStore:
         device_capacity: int = 4096,
         packet_current_address_seconds: float = 3600.0,
         protected_device_ids: Callable[[], frozenset[int]] | None = None,
+        timeout: float = 5.0,
+        expire_on_read: bool = True,
     ) -> None:
         self.path = Path(database_path)
         self.internal_network = internal_network
@@ -169,13 +172,15 @@ class IdentityStore:
         self.device_capacity = device_capacity
         self.packet_current_address_seconds = packet_current_address_seconds
         self.protected_device_ids = protected_device_ids
+        self._expire_on_read = expire_on_read
         self.pruned_devices_total = 0
         self.capacity_rejections = 0
         if str(database_path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
         self._connection = sqlite3.connect(
-            str(database_path), check_same_thread=False, isolation_level=None
+            str(database_path), check_same_thread=False, isolation_level=None,
+            timeout=timeout,
         )
         self._connection.row_factory = sqlite3.Row
         with self._connection:
@@ -201,6 +206,8 @@ class IdentityStore:
                     first_seen REAL NOT NULL,
                     last_seen REAL NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS device_macs_by_device
+                    ON device_macs(device_id, last_seen DESC);
                 CREATE TABLE IF NOT EXISTS device_addresses (
                     address_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     device_id INTEGER NOT NULL REFERENCES devices(device_id),
@@ -264,6 +271,22 @@ class IdentityStore:
                     "SELECT device_id, group_name FROM device_groups"
                 )
             )
+
+    def policy_targets(self) -> tuple[dict[int, str | None], dict[int, str]]:
+        """Read IDs, shaping MACs and policy groups from one SQLite snapshot."""
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT d.device_id, g.group_name, (
+                    SELECT mac FROM device_macs m WHERE m.device_id=d.device_id
+                    ORDER BY last_seen DESC LIMIT 1
+                ) FROM devices d LEFT JOIN device_groups g USING(device_id)
+                """
+            ).fetchall()
+        return (
+            {device: mac for device, _, mac in rows},
+            {device: group for device, group, _ in rows if group is not None},
+        )
 
     def set_profile(self, device_id: int, alias: str, group: str) -> None:
         alias, group = alias.strip(), group.strip()
@@ -361,6 +384,40 @@ class IdentityStore:
                 # an invalid MAC identity.
                 LOG.debug("ignored invalid packet MAC observation %r", mac)
         return self._observe(normalized_mac, ip, observed_at, source="packet")
+
+    def touch_observations(self, updates: list[tuple[int, str, str, float]]) -> None:
+        """Persist repeated observations without creating or moving a claim."""
+        if not updates:
+            return
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            for device, mac, ip, timestamp in updates:
+                if ":" in ip:
+                    where = ""
+                    table = "device_ipv6_addresses"
+                    parameters = (timestamp, device, ip)
+                else:
+                    table = "device_addresses"
+                    where = (
+                        " AND current=1"
+                        " AND (lease_expires_at IS NULL OR lease_expires_at>?)"
+                    )
+                    parameters = (timestamp, device, ip, timestamp)
+                updated = self._connection.execute(
+                    f"UPDATE {table} SET last_seen=max(last_seen, ?) "
+                    "WHERE device_id=? AND ip=?" + where,
+                    parameters,
+                )
+                if updated.rowcount:
+                    self._connection.execute(
+                        "UPDATE devices SET last_seen=max(last_seen, ?) WHERE device_id=?",
+                        (timestamp, device),
+                    )
+                    self._connection.execute(
+                        "UPDATE device_macs SET last_seen=max(last_seen, ?) "
+                        "WHERE device_id=? AND mac=?",
+                        (timestamp, device, mac),
+                    )
 
     def observe_lease(
         self, lease: DnsmasqLease, observed_at: float
@@ -483,27 +540,34 @@ class IdentityStore:
 
     def expire_leases(self, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
-        with self._lock, self._connection:
-            if self._connection.execute(
+        with self._lock:
+            dhcp_due = self._connection.execute(
                 """SELECT 1 FROM device_addresses
                        WHERE current = 1 AND source = 'dhcp'
                     AND lease_expires_at <= ? LIMIT 1""",
                 (timestamp,),
-            ).fetchone() is None and not self._has_stale_packet_current(timestamp):
+            ).fetchone() is not None
+            packet_due = self._has_stale_packet_current(timestamp)
+            if not dhcp_due and not packet_due:
                 return 0
             try:
-                expired = 0
-                cursor = self._connection.execute(
-                    """
-                    UPDATE device_addresses
-                    SET current = 0
-                    WHERE current = 1 AND source = 'dhcp'
-                      AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
-                    """,
-                    (timestamp,),
-                )
-                expired += max(0, cursor.rowcount)
-                expired += self._expire_stale_packet_currents(timestamp)
+                with self._connection:
+                    # Keep policy lookup and retirement in one transaction.
+                    self._connection.execute("BEGIN IMMEDIATE")
+                    expired = 0
+                    if dhcp_due:
+                        cursor = self._connection.execute(
+                            """
+                            UPDATE device_addresses
+                            SET current = 0
+                            WHERE current = 1 AND source = 'dhcp'
+                              AND lease_expires_at <= ?
+                            """,
+                            (timestamp,),
+                        )
+                        expired += max(0, cursor.rowcount)
+                    if packet_due:
+                        expired += self._expire_stale_packet_currents(timestamp)
             except sqlite3.OperationalError as exc:
                 if not database_busy(exc):
                     raise
@@ -517,24 +581,14 @@ class IdentityStore:
         horizon = self.packet_current_address_seconds
         if horizon <= 0:
             return False
-        protected = self._protected_ids()
-        if protected is None:
-            return False
-        params: list[object] = [timestamp - horizon]
-        clause = ""
-        if protected:
-            marks = ",".join("?" * len(protected))
-            clause = f" AND device_id NOT IN ({marks})"  # noqa: S608 - fixed literal
-            params.extend(sorted(protected))
         return (
             self._connection.execute(
-                f"""
+                """
                 SELECT 1 FROM device_addresses
                 WHERE current = 1 AND source = 'packet' AND last_seen <= ?
-                {clause}
                 LIMIT 1
-                """,  # noqa: S608 - clause is a fixed internal literal
-                params,
+                """,
+                (timestamp - horizon,),
             ).fetchone()
             is not None
         )
@@ -580,9 +634,12 @@ class IdentityStore:
         )
         return max(0, cursor.rowcount)
 
-    def devices(self, *, now: float | None = None) -> tuple[DeviceIdentity, ...]:
+    def devices(
+        self, *, now: float | None = None, expire: bool = True
+    ) -> tuple[DeviceIdentity, ...]:
         timestamp = time.time() if now is None else now
-        self.expire_leases(timestamp)
+        if expire and self._expire_on_read:
+            self.expire_leases(timestamp)
         # Read the whole snapshot with a fixed number of queries. Calling
         # device() per row repeats lease expiry and four child-table queries
         # for every device, which is the dominant management-path cost on a
@@ -677,7 +734,8 @@ class IdentityStore:
         self, identifier: int | str, *, now: float | None = None
     ) -> DeviceIdentity:
         timestamp = time.time() if now is None else now
-        self.expire_leases(timestamp)
+        if self._expire_on_read:
+            self.expire_leases(timestamp)
         with self._lock:
             if isinstance(identifier, int) or str(identifier).isdigit():
                 row = self._connection.execute(
@@ -709,7 +767,8 @@ class IdentityStore:
             return None if row is None else self._identity_from_row(row)
 
     def current_ips(self, device_id: int) -> tuple[str, ...]:
-        self.expire_leases()
+        if self._expire_on_read:
+            self.expire_leases()
         with self._lock:
             rows = self._connection.execute(
                 """
@@ -932,10 +991,38 @@ class IdentityStore:
         ``None`` means the provider failed: protect everything (enforcement
         stays anchored) rather than risk pruning a policy-anchored device.
         """
-        if self.protected_device_ids is None:
-            return frozenset()
         try:
-            return frozenset(self.protected_device_ids())
+            # Read desired policy on this connection. In an admission write
+            # transaction a concurrent policy save cannot race this decision.
+            tables = {
+                row[0] for row in self._connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            protected = set()
+            for table in ("blocked_logical_devices", "blocked_logical_destinations"):
+                if table in tables:
+                    protected.update(
+                        row[0] for row in self._connection.execute(
+                            f"SELECT device_id FROM {table}"
+                        )
+                    )
+            if "operator_rules" in tables:
+                groups = set()
+                for (body,) in self._connection.execute("SELECT body FROM operator_rules"):
+                    rule = json.loads(body)
+                    if rule.get("device") is not None:
+                        protected.add(rule["device"])
+                    if rule.get("group"):
+                        groups.add(rule["group"])
+                if groups:
+                    protected.update(
+                        device for device, group in self.groups().items()
+                        if group in groups
+                    )
+            if self.protected_device_ids is not None:
+                protected.update(self.protected_device_ids())
+            return frozenset(protected)
         except Exception:  # noqa: BLE001 - fail safe: keep every device
             LOG.warning(
                 "protected-device provider failed; identity pruning and "
@@ -965,26 +1052,25 @@ class IdentityStore:
                   AND (
                     (a.source = 'dhcp'
                      AND (a.lease_expires_at IS NULL
-                          OR a.lease_expires_at > ?1))
+                          OR a.lease_expires_at > :now))
                     OR
                     (a.current = 1
                      AND NOT (a.source = 'dhcp'
                               AND a.lease_expires_at IS NOT NULL
-                              AND a.lease_expires_at <= ?1)
+                              AND a.lease_expires_at <= :now)
                      AND NOT (a.source = 'packet'
-                              AND ?2 > 0
-                              AND a.last_seen <= ?1 - ?2))
+                              AND :horizon > 0
+                              AND a.last_seen <= :now - :horizon))
                   )
             )
             AND NOT EXISTS (
                 SELECT 1 FROM device_ipv6_addresses v
                 WHERE v.device_id = d.device_id
-                  AND (?2 = 0 OR v.last_seen > ?1 - ?2)
+                  AND (:horizon = 0 OR v.last_seen > :now - :horizon)
             )
             ORDER BY d.last_seen ASC
-            LIMIT 64
             """,
-            (observed_at, self.packet_current_address_seconds),
+            {"now": observed_at, "horizon": self.packet_current_address_seconds},
         ).fetchall()
         pruned = 0
         for row in rows:

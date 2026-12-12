@@ -239,6 +239,7 @@ class PolicyStore:
     ) -> None:
         with self._lock, self._connection:
             if blocked:
+                self._require_persistable_identity(device_id)
                 self._connection.execute(
                     """
                     INSERT INTO blocked_logical_devices(device_id, created_at)
@@ -257,6 +258,7 @@ class PolicyStore:
     ) -> None:
         with self._lock, self._connection:
             if blocked:
+                self._require_persistable_identity(device_id)
                 self._connection.execute(
                     """
                     INSERT INTO blocked_logical_destinations(
@@ -274,6 +276,16 @@ class PolicyStore:
                     """,
                     (device_id, destination_ip),
                 )
+
+    def _require_persistable_identity(self, device_id: int) -> None:
+        # Serialize against identity eviction on deployments sharing this DB.
+        self._connection.execute("BEGIN IMMEDIATE")
+        if self._connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='devices'"
+        ).fetchone() and self._connection.execute(
+            "SELECT 1 FROM devices WHERE device_id=?", (device_id,)
+        ).fetchone() is None:
+            raise PolicyValidationError("logical device does not exist")
 
 
 class NftablesController:
@@ -827,6 +839,11 @@ class PolicyManager:
             )
         )
 
+    def missing_logical_targets(self, known: dict[int, str | None]) -> tuple[int, ...]:
+        targets = set(self.store.blocked_logical_devices())
+        targets.update(device for device, _ in self.store.blocked_logical_destinations())
+        return tuple(sorted(targets.difference(known)))
+
     def set_device_blocked(self, device_ip: str, blocked: bool) -> None:
         with self._lock:
             self._require_enforcement()
@@ -929,7 +946,6 @@ class PolicyManager:
         )
         if self.identity_store is not None:
             for device_id in self._logical_devices():
-                self._validate_logical_device(device_id)
                 devices.extend(
                     self._validate_device(ip)
                     for ip in self.identity_store.current_ips(device_id)
@@ -937,7 +953,6 @@ class PolicyManager:
             for device_id, destination in self._logical_destinations():
                 if ":" in destination:
                     continue
-                self._validate_logical_device(device_id)
                 safe_destination = self._validate_destination(destination)
                 destinations.extend(
                     (self._validate_device(ip), safe_destination)
@@ -948,18 +963,18 @@ class PolicyManager:
     def _desired_ipv6_macs(self) -> tuple[str, ...]:
         if not self.ipv6_mac_block or self.identity_store is None:
             return ()
-        addresses = (
-            self.identity_store.device(device).mac for device in self._logical_devices()
-        )
+        targets, _ = self.identity_store.policy_targets()
+        addresses = (targets.get(device) for device in self._logical_devices())
         return tuple(sorted({address for address in addresses if address is not None}))
 
     def _desired_ipv6_pairs(self) -> tuple[tuple[str, str], ...]:
         if not self.ipv6_inbound or self.identity_store is None:
             return ()
         result = set()
+        targets, _ = self.identity_store.policy_targets()
         for device, destination in self._logical_destinations():
             if ":" in destination:
-                mac = self.identity_store.device(device).mac
+                mac = targets.get(device)
                 if mac is not None:
                     result.add((mac, self._validate_ipv6_destination(destination)))
         return tuple(sorted(result))

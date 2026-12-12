@@ -23,7 +23,7 @@ from .classification import DisabledClassifier, NdpiClassifier
 from .config import AppConfig, ConfigurationError, load_config
 from .history import HistoryStore
 from .identity import IdentityStore
-from .operator_policy import OperatorStore, resolve
+from .operator_policy import OperatorStore
 from .operator_runtime import OperatorRuntime
 from .policy import NftablesController, PolicyError, PolicyManager, PolicyStore
 from .service import MonitorService
@@ -238,20 +238,10 @@ def _run_live(config: AppConfig) -> int:
         gateway_ips=config.monitor.gateway_ips,
         device_capacity=config.monitor.device_capacity,
         packet_current_address_seconds=config.monitor.packet_current_address_seconds,
+        timeout=0,
+        expire_on_read=False,
     )
     store = PolicyStore(config.storage.database_path)
-
-    def protected_identity_devices() -> frozenset[int]:
-        # Desired logical policy anchors must never be pruned or have their
-        # current addresses expire: a silent blocked device stays blocked on
-        # its last known address.
-        protected: set[int] = set(store.blocked_logical_devices())
-        protected.update(
-            device_id for device_id, _ in store.blocked_logical_destinations()
-        )
-        return frozenset(protected)
-
-    identities.protected_device_ids = protected_identity_devices
     controller = (
         NftablesController(
             binary=config.nftables.binary,
@@ -281,9 +271,15 @@ def _run_live(config: AppConfig) -> int:
             analytics = AnalyticsStore(config.storage.database_path, config.analytics)
             analytics.flush(time.time())
         operator_store = OperatorStore(config.storage.database_path)
+        source = LinuxPacketSource(
+            config.monitor.lan_interface,
+            include_ipv6=config.monitor.ipv6_network is not None,
+        )
+        operator = OperatorRuntime(operator_store, identities, policies, source)
+        identities.expire_leases()
         try:
             if operator_store.get("firewall_enabled", False):
-                boot = resolve(operator_store.rules(), identities.groups(), time.time())
+                boot, _, _ = operator.desired(time.time())
                 policies.project_managed(boot.blocked, boot.destinations, reapply=True)
             else:
                 policies.reconcile()
@@ -291,12 +287,6 @@ def _run_live(config: AppConfig) -> int:
             # The owned transaction left any previous rules in place. Recheck
             # when capture opens, and expose unconfirmed enforcement meanwhile.
             LOG.warning("startup firewall state unconfirmed: %s", exc)
-
-        def identity_changed() -> None:
-            try:
-                policies.reconcile_identity_change()
-            except PolicyError as exc:
-                LOG.error("logical-device policy reconciliation failed: %s", exc)
 
         history = (
             HistoryStore(
@@ -310,15 +300,11 @@ def _run_live(config: AppConfig) -> int:
         tracker = TrafficTracker(
             config.monitor,
             identities,
-            identity_changed=identity_changed,
+            identity_changed=operator.changed,
             classifier=_classifier(config),
             history=history,
             analytics=analytics,
             coalesce_identity_updates=True,
-        )
-        source = LinuxPacketSource(
-            config.monitor.lan_interface,
-            include_ipv6=config.monitor.ipv6_network is not None,
         )
         service = MonitorService(
             source,
@@ -326,9 +312,8 @@ def _run_live(config: AppConfig) -> int:
             dhcp_lease_file=(config.dhcp.lease_file if config.dhcp.enabled else None),
             dhcp_poll_seconds=config.dhcp.poll_seconds,
         )
-        service.start()
-        operator = OperatorRuntime(operator_store, identities, policies, source)
         operator.start()
+        service.start()
         app = create_app(
             tracker,
             policies,
@@ -343,12 +328,12 @@ def _run_live(config: AppConfig) -> int:
             fatal_provider=lambda: _live_capture_failure(service),
         )
     finally:
+        if service is not None:
+            service.stop()
         if operator is not None:
             operator.stop()
         if operator_store is not None:
             operator_store.close()
-        if service is not None:
-            service.stop()
         if tracker is not None:
             tracker.close()
         if history is not None:

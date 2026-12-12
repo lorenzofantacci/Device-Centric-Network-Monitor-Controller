@@ -34,6 +34,8 @@
 <p>Bandwidth {% if status.shaping.verified %}verified in kernel{% else %}unconfirmed{% endif %}.
   {{ status.shaping.error or status.shaping.state or '' }}</p>
 {% if status.unshaped_devices %}<p class="notice warning">No LAN MAC for devices {{ status.unshaped_devices|join(', ') }}.</p>{% endif %}
+{% for target in status.invalid_targets %}<p class="notice warning">Policy {{ target.rule_id }} references missing device {{ target.device_id }}.</p>{% endfor %}
+{% if status.invalid_legacy_targets %}<p class="notice warning">Saved firewall rules reference missing devices {{ status.invalid_legacy_targets|join(', ') }}.</p>{% endif %}
 {% if status.rates %}
 <table><thead><tr><th>LAN MAC</th><th>Desired up / down Mb/s</th><th>Upload counters</th><th>Download counters</th></tr></thead>
 <tbody>{% for rate in status.rates %}

@@ -137,6 +137,7 @@ def resolve(rules: tuple[Rule, ...], groups: dict[int, str], now: float) -> Deci
 
 class OperatorStore:
     def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
         self._lock = RLock()
         self._db = sqlite3.connect(path, check_same_thread=False, timeout=2)
         with self._db:
@@ -166,15 +167,21 @@ class OperatorStore:
             return tuple(Rule(rule_id=key, **json.loads(body)) for key, body in rows)
 
     def save(
-        self, rule: Rule, *, replace_id: int | None = None, expected: str = ""
+        self, rule: Rule, *, replace_id: int | None = None, expected: str = "",
+        require_existing_device: bool = False,
     ) -> int:
         rule.validate()
         values = asdict(rule)
         del values["rule_id"]
         body = json.dumps(values, sort_keys=True)
         with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if require_existing_device and rule.device is not None:
+                if self._db.execute(
+                    "SELECT 1 FROM devices WHERE device_id=?", (rule.device,)
+                ).fetchone() is None:
+                    raise KeyError(rule.device)
             if replace_id is None:
-                self._db.execute("BEGIN IMMEDIATE")
                 if (
                     self._db.execute("SELECT count(*) FROM operator_rules").fetchone()[
                         0
@@ -190,7 +197,6 @@ class OperatorStore:
                 rule_id = int(cursor.lastrowid)
                 self._audit("Rule created", {"id": rule_id, "rule": values})
             else:
-                self._db.execute("BEGIN IMMEDIATE")
                 old = self._db.execute(
                     "SELECT body FROM operator_rules WHERE rule_id=?", (replace_id,)
                 ).fetchone()

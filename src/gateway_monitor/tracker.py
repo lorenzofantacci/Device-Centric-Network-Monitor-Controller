@@ -32,6 +32,7 @@ Direction = Literal["upload", "download"]
 TCP_FIN = 0x01
 TCP_SYN = 0x02
 TCP_RST = 0x04
+IDENTITY_TOUCH_LIMIT = 256
 TCP_ACK = 0x10
 
 
@@ -343,6 +344,12 @@ class TrafficTracker:
         self._coalesce_identity_updates = coalesce_identity_updates
         self._identity_touches: dict[tuple[str, str], IdentityTouch] = {}
         self.identity_capacity_skips = 0
+        self._identity_write_deferrals = 0
+        self._identity_unaccounted_packets = 0
+        self._identity_unaccounted_bytes = 0
+        self._pruned_upload_bytes = 0
+        self._pruned_download_bytes = 0
+        self._seen_identity_prunes = self.identity_store.pruned_devices_total
         # _devices retains the v1 IP lookup surface; _device_states is the
         # authoritative one-row-per-logical-device collection.
         self._devices: dict[str, DeviceState] = {}
@@ -392,13 +399,12 @@ class TrafficTracker:
             if event_time_mode:
                 self._expire_locked(packet.timestamp)
             attributed = attribute_packet(packet, self.config)
-            if attributed is None:
-                if packet.ipv6_neighbor_source and self.config.ipv6_network is not None:
-                    self._remember_ipv6_neighbor(packet)
-                self.packets_ignored += 1
-                return None
-
             try:
+                if attributed is None:
+                    if packet.ipv6_neighbor_source and self.config.ipv6_network is not None:
+                        self._remember_ipv6_neighbor(packet)
+                    self.packets_ignored += 1
+                    return None
                 device, address_changed = self._observe_packet_device(attributed)
             except IdentityCapacityError:
                 # The bounded identity store cannot accept another logical
@@ -406,6 +412,16 @@ class TrafficTracker:
                 # is protected or holds a live claim). The frame remains real
                 # traffic; identity growth is deliberately refused.
                 self.identity_capacity_skips += 1
+                return None
+            except sqlite3.OperationalError as exc:
+                if not self._coalesce_identity_updates or not database_busy(exc):
+                    raise
+                self._identity_write_deferrals += 1
+                if attributed is not None:
+                    # A new/conflicting MAC/IP needs authoritative admission.
+                    # Never charge it to a previous owner while SQLite is busy.
+                    self._identity_unaccounted_packets += 1
+                    self._identity_unaccounted_bytes += packet.ip_bytes
                 return None
             device.last_packet_at = packet.timestamp
             self._update_device(device, attributed)
@@ -463,21 +479,33 @@ class TrafficTracker:
             ):
                 touch.pending_at = timestamp
                 return touch.device, False
+        with (
+            self.identity_store.without_busy_wait()
+            if self._coalesce_identity_updates else nullcontext()
+        ):
+            return self._admit_packet_device(attributed)
+
+    def _admit_packet_device(
+        self, attributed: AttributedPacket
+    ) -> tuple[DeviceState, bool]:
+        timestamp = attributed.packet.timestamp
+        mac, ip = attributed.device_mac, attributed.device_ip
         if (
             mac is None
-            or len(self._identity_touches) >= 256
+            or len(self._identity_touches) >= IDENTITY_TOUCH_LIMIT
             or any(
-                mac == known_mac or ip == known_ip
+                mac == known_mac or (":" not in ip and ip == known_ip)
                 for known_mac, known_ip in self._identity_touches
-                if ":" not in ip and ":" not in known_ip
             )
         ):
-            self._flush_identity_touches()
+            self._flush_identity_touches(invalidate=True)
         if attributed.packet.ip_version == 6:
             assert mac is not None
             device = self._sync_identity(
                 self.identity_store.observe_ipv6_packet(mac, ip, timestamp)
             )
+            if self.identity_store.pruned_devices_total != self._seen_identity_prunes:
+                self._refresh_device_states(timestamp)
             if self._coalesce_identity_updates:
                 self._identity_touches[(mac, ip)] = IdentityTouch(device, None)
             return device, False
@@ -486,9 +514,11 @@ class TrafficTracker:
         mac_changed = (
             known_device is not None and known_device.mac != result.identity.mac
         )
-        if result.current_address_changed:
-            for identity in self.identity_store.devices(now=timestamp):
-                self._sync_identity(identity)
+        if (
+            result.current_address_changed
+            or self.identity_store.pruned_devices_total != self._seen_identity_prunes
+        ):
+            self._refresh_device_states(timestamp)
             device = self._device_states[result.identity.device_id]
         else:
             device = self._sync_identity(result.identity)
@@ -504,21 +534,44 @@ class TrafficTracker:
             )
         return device, result.current_address_changed or mac_changed
 
-    def _flush_identity_touches(self) -> None:
+    def _flush_identity_touches(self, *, invalidate: bool = False) -> None:
         # Only repeat observations of the current MAC/IP can be deferred.
         # Flush before leases, conflicting address evidence and shutdown.
-        for (mac, ip), touch in tuple(self._identity_touches.items()):
-            if touch.pending_at is not None:
-                if ":" in ip:
-                    identity = self.identity_store.observe_ipv6_packet(
-                        mac, ip, touch.pending_at
-                    )
-                else:
-                    identity = self.identity_store.observe_packet(
-                        mac, ip, touch.pending_at
-                    ).identity
-                self._sync_identity(identity)
-            del self._identity_touches[(mac, ip)]
+        self.identity_store.touch_observations([
+            (touch.device.device_id, mac, ip, touch.pending_at)
+            for (mac, ip), touch in self._identity_touches.items()
+            if touch.pending_at is not None
+        ])
+        if invalidate:
+            self._identity_touches.clear()
+        else:
+            for touch in self._identity_touches.values():
+                touch.pending_at = None
+
+    def _refresh_device_states(self, now: float, *, expire: bool = False) -> None:
+        identities = self.identity_store.devices(now=now, expire=expire)
+        known = {identity.device_id for identity in identities}
+        removed = self._device_states.keys() - known
+        if removed:
+            for key in tuple(self._active_flows):
+                if key.device_id in removed:
+                    self._finalize(key, "identity_pruned")
+            for device_id in removed:
+                device = self._device_states.pop(device_id)
+                self._pruned_upload_bytes += device.upload_bytes
+                self._pruned_download_bytes += device.download_bytes
+                self._groups.pop(device_id, None)
+        self._seen_identity_prunes = self.identity_store.pruned_devices_total
+        self._devices.clear()
+        for identity in identities:
+            self._sync_identity(identity)
+        for key, touch in tuple(self._identity_touches.items()):
+            mac, ip = key
+            if touch.device.device_id not in known or touch.device.mac != mac or (
+                ip not in touch.device.ipv6_addresses if ":" in ip
+                else touch.device.current_ip != ip
+            ):
+                del self._identity_touches[key]
 
     def ingest_dnsmasq_text(
         self, text: str, *, now: float | None = None, wait_for_db: bool = True
@@ -528,21 +581,26 @@ class TrafficTracker:
             self._lock,
             nullcontext() if wait_for_db else self.identity_store.without_busy_wait(),
         ):
-            self._flush_identity_touches()
+            self._flush_identity_touches(invalidate=True)
             result = self.identity_store.ingest_dnsmasq_text(text, now=timestamp)
-            for identity in self.identity_store.devices(now=timestamp):
-                self._sync_identity(identity)
+            self._refresh_device_states(timestamp)
             if result.current_address_changes and self._identity_changed:
                 self._identity_changed()
             return result
 
     def refresh_identities(self, *, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
-        with self._lock:
-            self._flush_identity_touches()
+        with self._lock, self.identity_store.without_busy_wait():
+            try:
+                self._flush_identity_touches()
+            except sqlite3.OperationalError as exc:
+                if not database_busy(exc):
+                    raise
+                self._identity_write_deferrals += 1
+                return 0
             changes = self.identity_store.expire_leases(timestamp)
-            for identity in self.identity_store.devices(now=timestamp):
-                self._sync_identity(identity)
+            if changes or self._seen_identity_prunes != self.identity_store.pruned_devices_total:
+                self._refresh_device_states(timestamp)
             if changes and self._identity_changed:
                 self._identity_changed()
             return changes
@@ -550,15 +608,15 @@ class TrafficTracker:
     def expire(self, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
         with self._lock:
-            if self._identity_touches:
+            if any(touch.pending_at is not None for touch in self._identity_touches.values()):
                 try:
                     with self.identity_store.without_busy_wait():
                         self._flush_identity_touches()
                 except sqlite3.OperationalError as exc:
                     if not database_busy(exc):
                         raise
-                    # Keep uncommitted timestamps for the next poll. Conflicting
-                    # attribution evidence still waits for the previous write.
+                    self._identity_write_deferrals += 1
+                    # Keep uncommitted timestamps for the next poll.
             return self._expire_locked(timestamp)
 
     def _expire_locked(self, timestamp: float) -> int:
@@ -587,8 +645,7 @@ class TrafficTracker:
     def network_snapshot(self, now: float | None = None) -> NetworkSnapshot:
         timestamp = time.time() if now is None else now
         with self._lock:
-            for identity in self.identity_store.devices(now=timestamp):
-                self._sync_identity(identity)
+            self._refresh_device_states(timestamp, expire=not self._coalesce_identity_updates)
             # Group once instead of rescanning every flow for every device.
             active_by_device: dict[int, list[FlowState]] = defaultdict(list)
             for flow in self._active_flows.values():
@@ -608,10 +665,12 @@ class TrafficTracker:
                     key=lambda item: (item.current_ip is None, item.ip),
                 )
             )
+            total_upload = self._pruned_upload_bytes + sum(item.upload_bytes for item in devices)
+            total_download = self._pruned_download_bytes + sum(item.download_bytes for item in devices)
         return NetworkSnapshot(
             generated_at=timestamp,
-            total_upload_bytes=sum(device.upload_bytes for device in devices),
-            total_download_bytes=sum(device.download_bytes for device in devices),
+            total_upload_bytes=total_upload,
+            total_download_bytes=total_download,
             total_upload_bytes_per_second=sum(
                 device.upload_bytes_per_second for device in devices
             ),
@@ -736,8 +795,7 @@ class TrafficTracker:
     ) -> DeviceSnapshot | None:
         timestamp = time.time() if now is None else now
         with self._lock:
-            for identity in self.identity_store.devices(now=timestamp):
-                self._sync_identity(identity)
+            self._refresh_device_states(timestamp, expire=not self._coalesce_identity_updates)
             device = self._lookup_device(device_identifier)
             return self._device_snapshot(device, timestamp) if device else None
 
@@ -793,8 +851,8 @@ class TrafficTracker:
         state.dhcp_hostname = identity.dhcp_hostname
         state.observed_hostnames = tuple(item.hostname for item in identity.hostnames)
         state.alias = identity.alias
-        for address in identity.addresses:
-            self._devices[address.ip] = state
+        if identity.current_ip is not None:
+            self._devices[identity.current_ip] = state
         return state
 
     def _update_device(self, device: DeviceState, attributed: AttributedPacket) -> None:
@@ -1247,6 +1305,16 @@ class TrafficTracker:
                 if self.analytics
                 else {"enabled": False, "healthy": True},
                 "flow_evictions": self.evicted_flows,
+                "identity": {
+                    "pending_touches": sum(
+                        touch.pending_at is not None for touch in self._identity_touches.values()
+                    ),
+                    "touch_limit": IDENTITY_TOUCH_LIMIT,
+                    "write_deferrals": self._identity_write_deferrals,
+                    "unaccounted_packets": self._identity_unaccounted_packets,
+                    "unaccounted_ip_bytes": self._identity_unaccounted_bytes,
+                    "capacity_rejections": self.identity_capacity_skips,
+                },
             }
 
     def close(self) -> None:
@@ -1256,11 +1324,13 @@ class TrafficTracker:
             self._closed = True
             try:
                 self._flush_identity_touches()
-                for key in list(self._active_flows):
-                    self._finalize(key, "shutdown")
             finally:
                 try:
-                    self.classifier.close()
+                    for key in list(self._active_flows):
+                        self._finalize(key, "shutdown")
                 finally:
-                    if self._owns_identity_store:
-                        self.identity_store.close()
+                    try:
+                        self.classifier.close()
+                    finally:
+                        if self._owns_identity_store:
+                            self.identity_store.close()

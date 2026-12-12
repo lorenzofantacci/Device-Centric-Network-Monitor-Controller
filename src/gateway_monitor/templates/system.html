@@ -36,5 +36,11 @@
 {% else %}
 <p>Capture socket statistics are unavailable.</p>
 {% endif %}
+{% if status.identity %}
+<p>Pending identity updates {{ status.identity.pending_touches }} / {{ status.identity.touch_limit }}.
+  Database deferrals {{ status.identity.write_deferrals }}.
+  Admission deferred for {{ status.identity.unaccounted_packets }} packets ({{ status.identity.unaccounted_ip_bytes }} IP bytes).
+  Capacity rejections {{ status.identity.capacity_rejections }}.</p>
+{% endif %}
 <p>Service configuration is managed through TOML on the gateway.</p></section>
 {% endblock %}
