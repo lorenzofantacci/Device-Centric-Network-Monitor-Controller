@@ -1,17 +1,14 @@
 # DCNMC Engineering Report
 
-**Date:** 2026-12-10
+**Initial review:** 2026-12-10 · **Remediation:** 2026-12-12 (see §13)
 **Engagement:** Independent engineering audit and production-readiness work on the
 Device-Centric Network Monitor & Controller (DCNMC), continuing directly from the
 previous session's verified context and isolated working copy.
 
-**Validation boundary (unchanged from prior sessions):** every result below is
-local macOS evidence (unit, fixture, in-memory reproduction, synthetic
-benchmark) unless explicitly marked as previously accepted privileged gateway
-evidence in `AGENT_LOG.md` and `docs/acceptance-*.md`. No live capture, `nft`,
-`sudo`, systemd, route, interface, firewall, dnsmasq, VMware, or gateway command
-was executed during this engagement. The physical gateway and all other running
-agents were left untouched.
+Sections 1–10 document the initial audit and the evidence available to it.
+Section 11 records a later integration and physical deployment. Section 13
+records the independent remediation, including new local and isolated Linux
+measurements and the state of physical qualification.
 
 ---
 
@@ -776,7 +773,7 @@ USB arbiter process (`vmware-usbarbitrator`) is running.
    `b2c294ab…`) plus an additional bundle copy in the durable backup
    directory, and the new build installed and launched.
 
-**Verified actual USB reconnection behaviour (not parser acceptance only):**
+**Recorded cold-start USB reconnection:**
 the complete gateway shutdown + startup restored **both physical adapters
 automatically — no Fusion or macOS interaction at any point**: both `enx*`
 interfaces were UP with correct addresses within ~84 seconds of the guest
@@ -786,21 +783,17 @@ auto-recovered its capture socket (opened 01:45:32 UTC, `NRestarts: 0`),
 WAN HTTPS returned 200, device attribution continued (iPhone device 7 at
 10.0.10.160 with live flows), and the reinstalled desktop application
 reported **"Gateway online"** within seconds of its first periodic check.
-The gateway is operating healthy with no manual VMware steps — the earlier
-manual-reattachment requirement is resolved.
-
-**Not yet applied** — both changes need a gateway restart cycle and were
-staged for operator approval in this report's final next steps.
+The VMX and application changes were applied for that cold-start run. It
+demonstrated both attachments on that occasion. Sleep/wake, suspend/resume and
+recovery after USB removal require separate checks. See §13 for a later
+attachment failure.
 
 ## 12. Session conclusion and next steps
 
-**All engineering objectives of this development session are complete.**
-The verified improvement set (hijack guard, bounded identity capacity,
-packet-current horizon, expiry-worker resilience, snapshot/query
-performance) is integrated, regression-tested on macOS and on the gateway
-with native nDPI, deployed to the physical gateway with verified backup and
-rollback, and the USB console/reconnection fix is applied and demonstrated.
-The enforced-drop measurement is complete with controlled traffic.
+The December 11 session deployed the integration build and recorded its
+regression results, one successful cold start and a controlled firewall counter
+test. The independent review subsequently found limits in identity eviction,
+capture during database contention and desktop wake handling. See §13.
 
 **Remaining items for a future session (no further work performed here):**
 1. The desktop application's Wi-Fi verification label remained "unverified"
@@ -850,3 +843,159 @@ The enforced-drop measurement is complete with controlled traffic.
 5. macOS `tar` embeds AppleDouble `._*` metadata files when archiving trees
    with extended attributes; they break markdown/UTF-8 scans on Linux
    (`UnicodeDecodeError: 0xa3`). Delete `._*` entries after extraction.
+
+## 13. Independent remediation · 2026-12-12
+
+### Commits and verification
+
+- Review baseline `fe12e0c450c2ec49cce2a4e74e76e78f7819d0f3`.
+- Gateway fixes `81746fb2f86050636b3cbdbb18473a3db0e5a359`.
+  Policy protection and address retirement use the identity transaction.
+  Orphaned rules are reported while valid targets reconcile. Pruned devices
+  leave the dashboard and live IP map after their active flows are finalized.
+  Cumulative directional totals and bounded persisted history are retained.
+  IPv6 neighbour discovery shares the regular capacity-rejection path.
+- Desktop fixes `8da890e2fc6692b251a8a834106c5bd893b0a010`.
+  A single pending refresh coalesces wake and reconnect intent. A manual
+  refresh cannot grant permission to boot an automatically requested VM.
+  Deliberate disconnect cancels pending recovery, and retrying management
+  connectivity does not power-cycle a VM listed as running.
+
+Five new Python checks initially produced two assertion failures and three
+errors, including the SQLite timeout and shaping `KeyError`. They passed
+after remediation. The desktop recovery assertion was added before the
+pending-refresh implementation. Integration then caught an extra query
+against the bulk identity-read budget. The fast path now checks for an
+expirable claim before reading protection and takes a write transaction
+only when expiry may be due. The existing query-budget test passed without
+changing its assertion.
+
+| Suite | Result |
+| --- | --- |
+| macOS Python regression | 185 run, 181 passed, four native-only skips |
+| JavaScript | 7 passed |
+| Swift desktop core | 13 passed |
+| Gateway probe | 3 passed |
+| Experimental appliance seed | 3 passed |
+| Privileged Linux lab | Four native nDPI and five identity integration tests passed in a disposable ARM64 Ubuntu overlay |
+| Privileged Linux nftables | A valid block reconciled alongside a reported orphan. Blocked client received 0/3 replies, unaffected client received 3/3, and the outbound drop counter increased by three packets and 252 bytes. Removing the valid rule restored client connectivity. |
+| Privileged Linux shaping | Complete candidate QEMU acceptance passed with iperf3 endpoints. The existing root queue was preserved and the persistent shaping receipt reapplied after removal of owned kernel state. |
+
+```sh
+PYTHONPATH=src:. .venv/bin/python -B -m unittest discover -s tests -t . -q
+node --test tests/*.test.js
+swift run --package-path desktop --scratch-path /tmp/dcnmc-swift DesktopCoreTests
+PYTHONPATH=src:. .venv/bin/python -B -m unittest discover -s desktop/Tests -p 'test_*.py' -v
+PYTHONPATH=src:. .venv/bin/python -B -m unittest discover -s desktop/experimental/tests -p 'test_*.py' -v
+# Disposable ARM64 Linux lab with the prepared shim and dependencies
+DCNMC_NDPI_SHIM=/opt/dcnmc/lib/libdcnmc_ndpi.so PYTHONPATH=src:. /opt/dcnmc/venv/bin/python -B -m unittest tests.test_ndpi_native tests.test_identity_recovery -v
+```
+
+### Performance and accounting
+
+The local benchmark held an independent SQLite writer for 5.375 s on
+the baseline and 5.374 s on the candidate. Both runs offered a known
+flow repeatedly for 5.30 s. The same script ran 1,200 distinct identities
+against a database capacity of 64, advanced packet timestamps by three
+seconds per observation, and sampled a full snapshot every 100 observations.
+
+| macOS local integration | Baseline | Candidate |
+| --- | ---: | ---: |
+| Refresh call with the writer holding the lock | 5.213 s, locked | Under 0.1 ms at measured precision, deferred |
+| Known-flow calls completed during 5.30 s | 88 | 3,895 |
+| Longest packet-processing call | 5,183.1 ms | 1.89 ms |
+| Churn wall time / process CPU | 2.400 / 1.914 s | 1.777 / 1.395 s |
+| Committed devices / live devices / live IP mappings | 64 / 1,200 / 200 | 64 / 64 / 64 |
+| Full-snapshot median / last | 9.998 / 20.985 ms | 1.442 / 2.258 ms |
+| Peak process RSS | 67.75 MiB | 66.75 MiB |
+
+Repeat identity evidence is bounded at 256 coalesced entries. Updates
+remain pending during a contended write and are retried as a batch against
+their existing owner. If new or conflicting evidence cannot be admitted,
+the affected packets and IP bytes are counted as unaccounted in diagnostics.
+Cold identity changes still perform synchronous, fail-fast transactions.
+The combined regression also verified that the scheduled quarantine survived
+churn and activated, and that the evicted device's completed flow reached history.
+
+The Linux throughput runs used a private veth pair, separate sender and
+tcpdump processes, and 1,228-byte IP packets. Each rate ran for about eight
+seconds. Tcpdump wrote all offered packets at each rate with zero kernel
+drops. The monitor used an 8 MiB capture socket in both runs.
+
+| Actual target packets/s | Offered | Baseline socket drops / recorded IP bytes | Candidate socket drops / recorded IP bytes |
+| --- | ---: | ---: | ---: |
+| 2,000 | 16,000 | 0 / 19,648,000 | 0 / 19,648,000 |
+| 6,000 | 48,000 | 0 / 58,944,000 | 0 / 58,944,000 |
+| 12,000 | 96,000 | 41,490 (43.22%) / 66,938,280 | 39,270 (40.91%) / 69,664,440 |
+
+At 6,000 packets/s, monitor CPU time was 7.123 / 7.107 s and peak RSS was
+62,984 / 62,880 KiB, baseline / candidate. Both runs saturated at 12,000
+packets/s. Offered minus socket drops equalled the recorded packet count
+at every tier. An earlier run shared a Python process between the sender
+and monitor, missed its target rates, and recorded an incomplete tcpdump
+tail. The matched-rate run above replaced that comparison. These are
+isolated Linux socket measurements. Physical sustained workloads still
+require their own acceptance run.
+
+In the candidate shaping run, IPv4 upload/download measured 4.912/7.777 Mb/s
+and IPv6 measured 4.835/7.691 Mb/s at 5/8 Mb/s configured rates. Concurrent
+high/low priorities measured 9.403/2.088 Mb/s. Reopening the receipt retained
+nonzero counters in both directions. The initial overlay lacked iperf3.
+After installation in a disposable overlay, the baseline completed all four
+directional transfers and receipt recovery, then timed out during the
+remaining priority stage. The complete candidate run used a fresh overlay.
+
+```sh
+PYTHONPATH=src:. unshare --mount --propagation private --net \
+  /opt/dcnmc/venv/bin/python -B desktop/qemu/tests/shaping_acceptance.py
+```
+
+### Staged artifacts and physical gateway
+
+- Candidate wheel `ff3cdb3def957b0e98a5acf72b7e0ea9607b967789a2660f167b6c7f15ab7cb6`.
+  All 37 packaged application files were compared to `81746fb`.
+- Candidate desktop executable `b43b777ef53d78577768de0d66587f34d8962ba1e3a01fd90119f23bffe36227`
+  from `8da890e`. Strict ad-hoc signature verification passed.
+- Installed desktop baseline `9d2dc9744ffb68c57e3ed80756d248b4b63eed2346dde7e000d65f4197a26b97`.
+  Re-signing the retained December 11 linker output in a copy of the bundle
+  reproduced that exact hash. The independent `fe12e0c` build and retained
+  executable have the same symbol set and linker/SDK versions. SwiftPM
+  embeds a different absolute resource fallback path in each build. The
+  path dependency explains why comparing full hashes from arbitrary build
+  directories is insufficient to establish a source mismatch.
+- The archived December 11 gateway wheel verified against its manifest,
+  SHA-256 `0a60146a33d0ef9dff22b263f15c51a7f8e84bb040009e12b23e907ff6f40a14`.
+  The running guest installation could not be read.
+- Backup copies of the installed Mac app and current VMX were hash-verified
+  under `~/Library/Application Support/DCNMC/remediation-backup-20261212.LIcka6/`.
+  The December 11 Mac rollback artifacts also passed their stored manifests.
+  The remote guest backup from the earlier deployment remains in place.
+  Guest management must be recovered to verify it and take a fresh SQLite
+  and installation backup before changing the guest.
+
+Fusion lists the gateway as running. On December 12 at 04:21:37 GMT,
+USB arbitration reported that the Realtek disappeared from the host USB
+inventory mid-attach. A subsequent enumeration showed the same product
+with a new runtime key. The subsequent attachment failed with status 11.
+During this review both USB IDs later appeared on macOS, which establishes
+host detection only. The Fusion log also shows failed link-state events
+on virtual adapter 0 and queued VIX commands. The last observed VMware NAT
+DHCP lease for the guest ended at 04:28:50 GMT. The NAT management endpoint
+`172.16.211.129` has incomplete ARP and returns `Host is down`. The last-known
+host-only endpoint `172.16.139.128` also did not answer SSH. No live guest
+console or VMware Tools response was obtained. The evidence does not
+determine whether the guest is stalled or has lost its virtual management
+link, or whether the USB event caused either condition.
+
+Deployment is pending graceful gateway recovery approval, a fresh verified
+guest backup, and physical acceptance. Before updating, verify the existing
+guest service, both USB roles and certificate-validated HTTPS. After the
+backup and staged wheel install, compare sender/receiver counts, tcpdump
+on the USB LAN and DCNMC over the same sustained interval, then verify DHCP,
+DNS, NAT, pre-NAT identity, native classification and a temporary restriction
+with a measured drop-counter delta and cleanup. Cold start, suspend/resume,
+and Mac sleep/wake are separate checks. Record the installed hashes and
+rollback outcome in this section after actual deployment.
+
+Raw logs, benchmark scripts and staged binaries are retained in
+`~/Library/Application Support/DCNMC/remediation-evidence-20261212/`.

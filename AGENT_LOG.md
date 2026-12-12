@@ -1271,3 +1271,31 @@ for every item are in `docs/validation.md`.
   dry run retained heartbeats after boot and enumerated both emulated USB
   speeds under xHCI. Twelve targeted checks passed. No physical rerun,
   privileged helper, or production migration was performed in this turn.
+
+## 2026-12-12 — Independent reliability remediation
+
+- Red on the review baseline. Five integration checks reproduced eviction
+  of a scheduled policy target, uncaught shaping lookup failure, refresh
+  lock timeout, unbounded tracker state, and an IPv6 admission exception.
+  The new Swift recovery test first failed to compile because there was
+  no pending-request implementation.
+- Green and integration. Gateway fixes in `81746fb` and desktop fixes
+  in `8da890e`. The first full run caught a bulk-read query-budget
+  regression. The original assertion passed after expiry skipped protection
+  reads on the no-stale-claim path. The final macOS regression ran 185
+  tests with 181 passes and four native skips. JavaScript passed seven,
+  desktop core passed 13, gateway probe passed three, and the experimental
+  seed tests passed three.
+- Privileged Linux lab. Native nDPI and the combined identity integration
+  tests passed. A matched sender and tcpdump confirmed packet and IP-byte
+  accounting through 6,000 packet/s on veth, then measured and quantified
+  loss at saturation. Actual nftables enforcement dropped three packets
+  while another client remained reachable. Candidate shaping passed IPv4,
+  IPv6, priority, receipt recovery and queue preservation. The physical USB
+  path still requires separate qualification.
+- Verified the candidate wheel contents against the gateway commit and
+  the desktop bundle signature. Preserved the installed Mac app and VMX in
+  a new rollback copy. The Fusion guest did not respond over either recorded
+  management address. Deployment and disruptive physical scenarios await
+  authorised recovery and a verified guest backup. See the engineering
+  report for metrics, artifact hashes and acceptance steps.
