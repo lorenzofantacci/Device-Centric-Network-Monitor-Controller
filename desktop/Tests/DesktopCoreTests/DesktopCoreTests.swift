@@ -2,6 +2,26 @@ import Foundation
 import DesktopCore
 
 enum DesktopCoreTests {
+    static func testWakeAndReconnectCoalesceWithoutGrantingAutomaticBoot() {
+        var pending = PendingGatewayRefresh()
+        pending.enqueue(GatewayRefreshRequest(boot: true))
+        pending.enqueue(GatewayRefreshRequest(manually: true, requestPermission: true))
+        guard let combined = pending.take() else { preconditionFailure("Refresh was lost") }
+        expect(combined.manually)
+        expect(combined.requestPermission)
+        expectFalse(combined.shouldBoot(autoStart: false, suppressed: false))
+        expect(combined.shouldBoot(autoStart: true, suppressed: false))
+        expectFalse(combined.shouldBoot(autoStart: true, suppressed: true))
+        expectNil(pending.take())
+
+        pending.enqueue(GatewayRefreshRequest(manually: true, boot: true))
+        expect(pending.take()?.shouldBoot(autoStart: false, suppressed: false) == true)
+        pending.enqueue(GatewayRefreshRequest(boot: true))
+        pending.cancel()
+        expectNil(pending.take())
+        pending.enqueue(GatewayRefreshRequest())
+        expectNil(pending.take())
+    }
     static func testManagedProvisioningPublishesOnlyAVerifiedCompleteAppliance() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -161,10 +181,11 @@ DesktopCoreTests.testClonedVirtualMACIsDisambiguatedByVMwareGuestAddress()
 DesktopCoreTests.testValidateAddressAndConstrainNavigationToExactOrigin()
 DesktopCoreTests.testOwnedSSHStartsFreshAndUsesOnlyPrivateControlSocket()
 DesktopCoreTests.testBackgroundLaunchOnlyStartsSelectedOfflineGateway()
+DesktopCoreTests.testWakeAndReconnectCoalesceWithoutGrantingAutomaticBoot()
 DesktopCoreTests.testAdapterRequiresFreshSerialAndRoleEvidence()
 DesktopCoreTests.testWANAloneCannotMakeConnectionsReady()
 DesktopCoreTests.testPersistentFindingRequiresObservationAndAffirmativeRecovery()
 DesktopCoreTests.testQEMUForwardMustBeUniqueAndLoopbackBound()
 DesktopCoreTests.testIsolatedBuildDoesNotFallBackToFusion()
 try await DesktopCoreTests.testManagedProvisioningPublishesOnlyAVerifiedCompleteAppliance()
-print("12 desktop core tests passed.")
+print("13 desktop core tests passed.")

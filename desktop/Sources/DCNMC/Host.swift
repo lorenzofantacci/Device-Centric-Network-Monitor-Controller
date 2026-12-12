@@ -10,6 +10,11 @@ struct HostError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
+struct ManagementUnreachable: LocalizedError {
+    let address: String
+    var errorDescription: String? { "Gateway SSH is unreachable at \(address)." }
+}
+
 struct LocalNetworkPermissionRequired: LocalizedError {
     let errorDescription: String? = "Allow DCNMC in System Settings → Privacy & Security → Local Network, then retry."
 }
@@ -363,7 +368,7 @@ final class SSHGateway {
             pending.stateUpdateHandler = { state in
                 switch state {
                 case .ready: finish(.success(()))
-                case .failed(let error): finish(.failure(HostError("Gateway SSH is unreachable: \(error.localizedDescription).")))
+                case .failed: finish(.failure(ManagementUnreachable(address: hostname)))
                 default: break
                 }
             }
@@ -371,7 +376,7 @@ final class SSHGateway {
             queue.asyncAfter(deadline: .now() + (requestPermission ? 25 : 5)) {
                 let denied = pending.currentPath?.unsatisfiedReason == .localNetworkDenied
                 if denied { finish(.failure(LocalNetworkPermissionRequired())) }
-                else { finish(.failure(HostError("The configured SSH address did not become reachable. Check the VM and its management address."))) }
+                else { finish(.failure(ManagementUnreachable(address: hostname))) }
             }
         }
     }

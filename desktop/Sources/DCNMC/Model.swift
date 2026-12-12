@@ -67,6 +67,7 @@ final class DesktopModel: ObservableObject {
     private let log = Logger(subsystem: "org.dcnmc.desktop", category: "connection")
     private var connection: SSHGateway?
     private var preventBoot = false
+    private var pendingRefresh = PendingGatewayRefresh()
     private let support = desktopSupportDirectory()
     private var snapshotPath: URL { support.appendingPathComponent("last-check.json") }
     private var adaptersPath: URL { support.appendingPathComponent("gateway-adapters.json") }
@@ -162,22 +163,38 @@ final class DesktopModel: ObservableObject {
     }
 
     func refresh(manually: Bool = false, boot: Bool = false, inspectUSB: Bool = true, requestPermission: Bool = false) async {
-        guard !busy else { return }
-        if manually { paused = false; if boot { preventBoot = false } }
-        guard !paused, !permissionRequired || manually else { return }
+        await refresh(GatewayRefreshRequest(manually: manually, boot: boot, inspectUSB: inspectUSB, requestPermission: requestPermission))
+    }
+
+    private func finishOperation() {
+        busy = false
+        guard pendingRefresh.hasWork else { return }
+        Task {
+            guard !busy, let next = pendingRefresh.take() else { return }
+            await refresh(next)
+        }
+    }
+
+    private func refresh(_ request: GatewayRefreshRequest) async {
+        guard !paused || request.manually else { return }
+        guard !busy else { pendingRefresh.enqueue(request); return }
+        if request.manually { paused = false }
+        if request.manualBoot { preventBoot = false }
+        guard !permissionRequired || request.manually else { return }
+        let boot = request.shouldBoot(autoStart: preferences.autoStart, suppressed: preventBoot)
         busy = true
-        defer { busy = false }
+        defer { finishOperation() }
         if backend == .qemuSetup {
             if let template = qemuTemplate {
-                if boot || manually { await provisionQEMU(template: template) }
+                if boot || request.manually { await provisionQEMU(template: template) }
                 return
             }
             update("Choose an isolated QEMU appliance in Settings")
             return
         }
         if usingQEMU {
-            if manually && boot { preferences.qemuStopped = false }
-            await refreshQEMU(start: boot && (manually || preferences.autoStart) && !preferences.qemuStopped)
+            if request.manualBoot { preferences.qemuStopped = false }
+            await refreshQEMU(start: boot && !preferences.qemuStopped)
             return
         }
         var newGuestEvidence = false
@@ -188,7 +205,7 @@ final class DesktopModel: ObservableObject {
                 throw HostError("VMware Fusion was not found. Install or locate Fusion, then retry.")
             }
             fusionPresent = true
-            if inspectUSB {
+            if request.inspectUSB {
                 if dashboard == nil { update("Identifying Ethernet hardware on this Mac") }
                 usb = await host.usbDevices()
             }
@@ -201,7 +218,8 @@ final class DesktopModel: ObservableObject {
                 vm = selected
                 let observed: VMPower = running.contains(selected.path) ? .running : fusion.suspended(selected) ? .suspended : .stopped
                 power = observed == .running ? "Running" : observed == .suspended ? "Suspended" : "Powered off"
-                switch gatewayLaunch(power: observed, requested: boot, autoStart: preferences.autoStart, manual: manually, suppressed: preventBoot) {
+                switch gatewayLaunch(power: observed, requested: request.manualBoot || request.automaticBoot,
+                                     autoStart: preferences.autoStart, manual: request.manualBoot, suppressed: preventBoot) {
                 case .start, .resume:
                     update(observed == .suspended ? "Resuming the gateway in the background" : "Starting the gateway in the background")
                     try await fusion.start(selected)
@@ -225,7 +243,7 @@ final class DesktopModel: ObservableObject {
                 connection = try SSHGateway(alias: alias, probe: Data(contentsOf: script))
             }
             guard let connection else { throw HostError("The management connection is unavailable.") }
-            let report = try await readGuest(connection, attempts: power == "Starting" ? 6 : 1, requestPermission: requestPermission)
+            let report = try await readGuest(connection, attempts: power == "Starting" ? 6 : 1, requestPermission: request.requestPermission)
             let known = fusion.candidates()
             let candidates = known + running.subtracting(known.map(\.path)).compactMap(fusion.configuration)
             var expected = selected ?? selectGateway(candidates, guestMACs: report.macs)
@@ -268,7 +286,11 @@ final class DesktopModel: ObservableObject {
                 router = nil
                 await connection?.closeRouter()
             }
-            self.error = error.localizedDescription
+            if error is ManagementUnreachable && power == "Running" {
+                self.error = "\(error.localizedDescription) Fusion lists the VM as running. Check the virtual management NIC and Ubuntu's address in the console. The USB roles and DHCP cannot be verified until the guest responds."
+            } else {
+                self.error = error.localizedDescription
+            }
             update(permissionRequired ? "Waiting for Local Network permission" : "Connection needs attention")
             log.error("\(error.localizedDescription, privacy: .private)")
         }
@@ -402,7 +424,8 @@ final class DesktopModel: ObservableObject {
     func stopQEMU() async {
         guard usingQEMU, !busy else { return }
         busy = true
-        defer { busy = false }
+        defer { finishOperation() }
+        pendingRefresh.cancel()
         preventBoot = true
         update("Waiting for Ubuntu to shut down")
         do {
@@ -498,9 +521,10 @@ final class DesktopModel: ObservableObject {
 
     func disconnect() async {
         paused = true
+        pendingRefresh.cancel()
         while busy { try? await Task.sleep(for: .milliseconds(150)) }
         busy = true
-        defer { busy = false }
+        defer { finishOperation() }
         dashboard = nil
         liveGuestEvidence = false
         router = nil
@@ -517,7 +541,7 @@ final class DesktopModel: ObservableObject {
     func openRouter() async {
         guard !busy, !paused, dashboard != nil, let guest, let target = guest.ap, let connection else { return }
         busy = true
-        defer { busy = false }
+        defer { finishOperation() }
         do {
             router = try await connection.openRouter(target)
         } catch { self.error = error.localizedDescription }
@@ -532,7 +556,10 @@ final class DesktopModel: ObservableObject {
         }
         busy = true
         do {
-            if action == .shutdown { preventBoot = true }
+            if action == .shutdown {
+                preventBoot = true
+                pendingRefresh.cancel()
+            }
             try await connection.action(action)
             if action == .shutdown {
                 await connection.disconnect()
@@ -541,13 +568,13 @@ final class DesktopModel: ObservableObject {
                 power = "Shutting down"
                 update("Gateway shutdown requested")
             }
-            busy = false
+            finishOperation()
             if action != .shutdown {
                 if action == .restart { try? await Task.sleep(for: .seconds(2)) }
                 await refresh(inspectUSB: false)
             }
         } catch {
-            busy = false
+            finishOperation()
             self.error = error.localizedDescription
         }
     }

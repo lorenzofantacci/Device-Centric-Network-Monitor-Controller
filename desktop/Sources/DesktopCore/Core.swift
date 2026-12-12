@@ -98,6 +98,59 @@ public func gatewayLaunch(power: VMPower, requested: Bool, autoStart: Bool, manu
     }
 }
 
+public struct GatewayRefreshRequest {
+    public private(set) var manually: Bool
+    public private(set) var manualBoot: Bool
+    public private(set) var automaticBoot: Bool
+    public private(set) var inspectUSB: Bool
+    public private(set) var requestPermission: Bool
+
+    public init(manually: Bool = false, boot: Bool = false, inspectUSB: Bool = true, requestPermission: Bool = false) {
+        self.manually = manually
+        manualBoot = manually && boot
+        automaticBoot = !manually && boot
+        self.inspectUSB = inspectUSB
+        self.requestPermission = requestPermission
+    }
+
+    public func shouldBoot(autoStart: Bool, suppressed: Bool) -> Bool {
+        !suppressed && (manualBoot || (automaticBoot && autoStart))
+    }
+
+    fileprivate mutating func merge(_ newer: Self) {
+        manually = manually || newer.manually
+        manualBoot = manualBoot || newer.manualBoot
+        automaticBoot = automaticBoot || newer.automaticBoot
+        inspectUSB = inspectUSB || newer.inspectUSB
+        requestPermission = requestPermission || newer.requestPermission
+    }
+}
+
+public struct PendingGatewayRefresh {
+    private var request: GatewayRefreshRequest?
+    public var hasWork: Bool { request != nil }
+
+    public init() {}
+
+    public mutating func enqueue(_ incoming: GatewayRefreshRequest) {
+        // The timer can poll again normally. Only preserve intent that might
+        // not be repeated after the current asynchronous operation.
+        guard incoming.manually || incoming.automaticBoot || incoming.requestPermission else { return }
+        if request == nil {
+            request = incoming
+        } else {
+            request?.merge(incoming)
+        }
+    }
+
+    public mutating func take() -> GatewayRefreshRequest? {
+        defer { cancel() }
+        return request
+    }
+
+    public mutating func cancel() { request = nil }
+}
+
 public struct EthernetIdentity: Codable, Equatable {
     public let usbID: String
     public let serial: String
