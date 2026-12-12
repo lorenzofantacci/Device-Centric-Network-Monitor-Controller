@@ -934,8 +934,8 @@ packets/s. Offered minus socket drops equalled the recorded packet count
 at every tier. An earlier run shared a Python process between the sender
 and monitor, missed its target rates, and recorded an incomplete tcpdump
 tail. The matched-rate run above replaced that comparison. These are
-isolated Linux socket measurements. Physical sustained workloads still
-require their own acceptance run.
+isolated Linux socket measurements. The physical USB results appear
+in the physical capture section below.
 
 In the candidate shaping run, IPv4 upload/download measured 4.912/7.777 Mb/s
 and IPv6 measured 4.835/7.691 Mb/s at 5/8 Mb/s configured rates. Concurrent
@@ -950,7 +950,7 @@ PYTHONPATH=src:. unshare --mount --propagation private --net \
   /opt/dcnmc/venv/bin/python -B desktop/qemu/tests/shaping_acceptance.py
 ```
 
-### Staged artifacts and physical gateway
+### Artifact provenance
 
 - Candidate wheel `ff3cdb3def957b0e98a5acf72b7e0ea9607b967789a2660f167b6c7f15ab7cb6`.
   All 37 packaged application files were compared to `81746fb`.
@@ -965,37 +965,122 @@ PYTHONPATH=src:. unshare --mount --propagation private --net \
   directories is insufficient to establish a source mismatch.
 - The archived December 11 gateway wheel verified against its manifest,
   SHA-256 `0a60146a33d0ef9dff22b263f15c51a7f8e84bb040009e12b23e907ff6f40a14`.
-  The running guest installation could not be read.
-- Backup copies of the installed Mac app and current VMX were hash-verified
+  Guest access was unavailable during the initial review. After recovery,
+  preflight verified all 37 installed files against the rollback wheel.
+- Backup copies of the installed Mac app and VMX were hash-verified
   under `~/Library/Application Support/DCNMC/remediation-backup-20261212.LIcka6/`.
-  The December 11 Mac rollback artifacts also passed their stored manifests.
-  The remote guest backup from the earlier deployment remains in place.
-  Guest management must be recovered to verify it and take a fresh SQLite
-  and installation backup before changing the guest.
+  The earlier Mac rollback artifacts also passed their stored manifests.
 
-Fusion lists the gateway as running. On December 12 at 04:21:37 GMT,
-USB arbitration reported that the Realtek disappeared from the host USB
-inventory mid-attach. A subsequent enumeration showed the same product
-with a new runtime key. The subsequent attachment failed with status 11.
-During this review both USB IDs later appeared on macOS, which establishes
-host detection only. The Fusion log also shows failed link-state events
-on virtual adapter 0 and queued VIX commands. The last observed VMware NAT
-DHCP lease for the guest ended at 04:28:50 GMT. The NAT management endpoint
-`172.16.211.129` has incomplete ARP and returns `Host is down`. The last-known
-host-only endpoint `172.16.139.128` also did not answer SSH. No live guest
-console or VMware Tools response was obtained. The evidence does not
-determine whether the guest is stalled or has lost its virtual management
-link, or whether the USB event caused either condition.
+### Physical deployment and recovery
 
-Deployment is pending graceful gateway recovery approval, a fresh verified
-guest backup, and physical acceptance. Before updating, verify the existing
-guest service, both USB roles and certificate-validated HTTPS. After the
-backup and staged wheel install, compare sender/receiver counts, tcpdump
-on the USB LAN and DCNMC over the same sustained interval, then verify DHCP,
-DNS, NAT, pre-NAT identity, native classification and a temporary restriction
-with a measured drop-counter delta and cleanup. Cold start, suspend/resume,
-and Mac sleep/wake are separate checks. Record the installed hashes and
-rollback outcome in this section after actual deployment.
+The gateway runs `81746fb` and the installed desktop runs `8da890e`.
+Deployment on 12 December 2026 verified all 37 installed Python files
+against the staged and source-matched wheel and checked the installed desktop
+executable against the staged hash above. Native nDPI reported version
+`5.0.0-1-375f99e`. The complete guest rollback at
+`/var/backups/dcnmc-recovery-20261212T204839Z.YDUYU7` passed all 12 checksum
+checks before deployment and again before the Mac sleep test. The extracted
+local copy, archived guest backup and original desktop app were retained.
+The deployed guest SQLite database and rollback database passed integrity
+checks.
 
-Raw logs, benchmark scripts and staged binaries are retained in
-`~/Library/Application Support/DCNMC/remediation-evidence-20261212/`.
+Three recovery scenarios were observed separately on the existing VM.
+
+| Scenario | Physical result |
+| --- | --- |
+| Cold boot before deployment | Fusion reopened the original active VMDK after reporting repair needed and clearing stale execution locks. A subsequent read-only check verified four descriptors and 24 extent headers. The mounted guest filesystems reported clean and SQLite integrity passed. No offline filesystem check was run. Both original USB Ethernet roles and SSH came back. |
+| Fusion suspend/resume, Mac awake | SSH, both Ethernet roles, active capture and the persisted temporary policy passed at 9.669 s after resume. The ASIX re-enumerated once more and the final socket opened at about 11.685 s. The guest and DCNMC process did not restart. External client traffic matched across physical LAN and WAN. The phone did not complete the interactive post-resume enforcement probe in its window. |
+| Controlled macOS sleep and user wake | Kernel-recorded sleep lasted 58.107 s. Fusion control responded at 0.800 s after kernel wake, SSH at 1.528 s and both Ethernet roles, capture and the saved rule at 6.546 s. At 21.362 s the watcher verified settled capture, WAN HTTPS and SQLite. The guest, Fusion VM process and DCNMC process remained running. Both adapters reattached without intervention. The user put the Mac to sleep and woke it with input. |
+
+The Mac test initially showed both USB interfaces absent in the guest.
+Fusion reattached the Realtek RTL8153 as the WAN `r8152` adapter with its
+DHCP default route and the ASIX AX88179B as the `cdc_ncm` LAN adapter at
+`10.0.10.1/24`. Capture moved from generation 3 to 4. The COVR renewed its
+lease and the iPhone completed a fresh DHCP exchange, retaining its address,
+MAC, and DCNMC device ID 7. The LAN DNS listener answered, the gateway
+returned HTTPS 200 with certificate verification, and paired tcpdump
+captures matched post-wake client TCP/443 traffic in both directions
+across NAT. The installed dashboard continued to update on its existing
+tunnel and displayed the active iPhone. Its separate Wi-Fi indicator still
+read unverified. Persisted iPhone flows included native TLS and QUIC
+classifications. SQLite returned `ok` with nine identities and 10,000
+flow-history rows.
+
+A temporary exact IPv4 destination restriction created before sleep was
+still saved and projected into nftables after wake. Three routed ICMP
+requests from the test address were blocked before the physical LAN
+while three from an allowed address received replies. For outbound
+enforcement, six diagnostic requests sourced from the two isolated test
+addresses elicited six actual iPhone replies on the physical LAN. Three
+replies for the restricted address never reached the test segment, and all
+three for the allowed address did. Both owned nftables drop counters
+increased by exactly three packets and 252 bytes. The temporary policy
+and route were removed and the database and kernel were checked again.
+The independent Safari probe timed out. The completed ICMP tests used
+the same persisted rule, isolated destinations, and verified phone.
+These tests qualify the exact IPv4 restriction for one physical client.
+They do not qualify IPv6 or simultaneous enforcement across two clients.
+
+### Physical capture and accounting
+
+On the deployed build, the Ubuntu gateway sent LAN-only TCP downloads to
+the iPhone at 12, 48 and 96 Mb/s for 10 seconds each, then at 120 and
+180 Mb/s for 20 seconds each. Both DCNMC and independent tcpdump reported
+zero capture drops at every tier. The 180 Mb/s sender reached 179.9988 Mb/s.
+Tcpdump observed 326,161 packets and 466,962,660 IP bytes. The persisted
+DCNMC flow included connection setup and teardown outside that window
+and recorded 326,177 packets and 466,964,748 IP bytes. At the highest tier,
+DCNMC used 8.32 CPU seconds, or 41.6% of one vCPU, and RSS stayed at
+110,844 KiB. A 49 Hz perf profile found CPython's frame evaluator at
+27.41% self-time and softirq handling at 5.08%. The physical path did
+not saturate in these runs. The test does not establish a saturation
+limit or cover prolonged high concurrent connection churn.
+
+The earlier Fusion-resume comparison had a 1,244-byte positive upload
+difference. It counted only TCP/UDP and omitted multicast and broadcast
+while DCNMC counted the full attributed scope. A physical control using
+matched scope and application sampling times counted 3,904 upload and
+1,005,488 download IP bytes on both observers. The narrower filter
+missed 1,136 bytes per direction from four 284-byte ICMP packets alone.
+The prior raw captures were temporary, so the original difference cannot
+be attributed packet by packet.
+
+The first 3.025-second comparison immediately following host wake showed
+a residual of 115,028 upload and 326,066 download bytes, with zero reported
+drops and identity skips. The guest wall clock initially lagged the host
+and chrony logged a forward jump. The saved counters cannot establish the
+cause of that first residual. In a 13.4307-second repeat after clock
+synchronization, a full-scope tcpdump comparison bounded by the request
+timestamps agreed exactly with DCNMC at 12,245 upload and 677,753
+download IP bytes. Identity skip, IPv6 byte and socket drop deltas were
+zero. These short wake checks establish recovered accounting in the repeat
+interval. At the final health check the reopened socket had offered
+325,400 frames and reported zero drops. That counter begins at socket
+reopen and does not cover the period when the LAN interface was absent.
+The separate throughput runs are the high-rate evidence.
+
+### DarkWake observation and remaining limit
+
+The original 04:21:37 AOP-triggered DarkWake coincided with unexpected
+removal of both USB adapters. Realtek attachment failed and subsequent
+Fusion control calls encountered a pending VMX message while guest
+management was unreachable. The logs do not establish that USB failure
+alone caused the management hang.
+
+During the later controlled sleep cycle, powerd recorded
+`ATC0.USBWakeup` DarkWake at 21:42:55.636 GMT and FullWake due to HID
+activity at 21:43:17.415 GMT. Both USB adapters briefly disappeared and the
+first Realtek reattachment failed. Fusion retried and connected both by
+21:42:56.701 GMT. Fusion control, SSH and capture recovered before FullWake.
+This is one observed USB-triggered DarkWake-to-FullWake recovery.
+Unattended AOP or maintenance DarkWake and repeat-cycle resilience remain
+unverified. If Fusion reports a persistent pending operation and SSH
+is unreachable, retain the host, USB and VMX logs and stop power retries.
+Recover with explicit approval using the existing VM and verified backups.
+
+Raw logs, benchmark scripts, staged binaries and checksum manifests are
+retained in `~/Library/Application Support/DCNMC/remediation-evidence-20261212/`.
+The controlled Mac run is in `macos-wake-retest-20261212.rxuiSf/`. Its key
+records are the host timeline, power and VMX logs, native and physical NAT
+observations, capture accounting, both directional enforcement results
+and cleanup verification.

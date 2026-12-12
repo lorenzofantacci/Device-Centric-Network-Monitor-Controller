@@ -1299,3 +1299,27 @@ for every item are in `docs/validation.md`.
   management address. Deployment and disruptive physical scenarios await
   authorised recovery and a verified guest backup. See the engineering
   report for metrics, artifact hashes and acceptance steps.
+
+### 2026-12-12 — Physical deployment and wake qualification
+
+- The original VMware gateway recovered by cold boot after a targeted
+  SIGTERM and a failed Fusion force shutdown. Checked the VMDK chain
+  structurally after boot and verified guest filesystems and SQLite.
+  The verified guest and desktop rollback artifacts were retained.
+  Deployed the source-matched gateway wheel and desktop executable.
+- Privileged Linux gateway validation. Physical HTTP downloads through
+  COVR reached 180 Mb/s for 20 seconds without reported capture drops.
+  Actual endpoint policy tests passed. Fusion-only suspend/resume restored
+  management, both USB roles, capture and the persisted restriction.
+- The separate user-initiated macOS sleep and wake cycle restored VIX in
+  0.800 s, SSH in 1.528 s and USB, capture and rule projection in 6.546 s
+  after the kernel wake timestamp. Verified DHCP renewal, DNS, WAN HTTPS,
+  NAT, attribution, native nDPI and SQLite. Both IPv4 destination drop
+  counters increased by three packets and 252 bytes on physical handset
+  probes. Verified temporary policy and network cleanup.
+- The scope-matched post-wake repeat matched 12,245 upload and 677,753
+  download IP bytes. The first short wake sample and original Fusion
+  upload difference cannot be resolved packet by packet. Observed one
+  successful USB-triggered DarkWake-to-FullWake transition. The original
+  AOP-triggered management hang did not recur in this test and unattended
+  maintenance wake resilience remains unverified.
