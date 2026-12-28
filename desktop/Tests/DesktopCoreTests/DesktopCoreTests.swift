@@ -142,7 +142,7 @@ enum DesktopCoreTests {
     }
 
     static func testClonedVirtualMACIsDisambiguatedByVMwareGuestAddress() {
-        let shared: Set<String> = ["00:0c:29:4f:81:0d"]
+        let shared: Set<String> = ["00:0c:29:11:22:33"]
         let gateway = VMCandidate(path: "/gateway.vmx", name: "gateway", macs: shared)
         let clone = VMCandidate(path: "/client.vmx", name: "client", macs: shared)
         let reports = [gateway.path: "172.16.0.19", clone.path: "10.0.10.12"]

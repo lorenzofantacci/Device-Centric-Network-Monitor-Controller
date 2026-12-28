@@ -26,7 +26,7 @@ class SeedTests(unittest.TestCase):
             "ifname": "enp0s1", "address": "02:dc:4e:00:00:01",
             "addr_info": [{"family": "inet", "local": "10.0.2.15"}],
         }
-        wrong_mac = {**expected, "ifname": "upstream0", "address": "04:bf:1b:40:88:2b"}
+        wrong_mac = {**expected, "ifname": "upstream0", "address": "02:11:22:33:44:66"}
         self.assertEqual(module.qemu_management_interface([wrong_mac, expected]), "enp0s1")
         with self.assertRaisesRegex(RuntimeError, "management interface"):
             module.qemu_management_interface([wrong_mac])

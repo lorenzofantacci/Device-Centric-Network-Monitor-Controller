@@ -53,12 +53,12 @@ class DnsmasqLeaseTests(unittest.TestCase):
         text = (
             lease(200, MAC_A, "10.0.10.139")
             + "not-a-lease\n"
-            + lease(210, MAC_B, "10.0.10.136", "Fantaccis-iMac")
+            + lease(210, MAC_B, "10.0.10.136", "ClientA-iMac")
         )
         parsed, errors = parse_dnsmasq_leases(text)
         self.assertEqual(len(parsed), 2)
         self.assertIsNone(parsed[0].hostname)
-        self.assertEqual(parsed[1].hostname, "Fantaccis-iMac")
+        self.assertEqual(parsed[1].hostname, "ClientA-iMac")
         self.assertEqual(len(errors), 1)
 
     def test_zero_expiry_is_an_infinite_dnsmasq_lease(self) -> None:
