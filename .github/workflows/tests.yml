@@ -23,8 +23,28 @@ jobs:
       - run: ruff check src tests tools
       - run: ruff format --check src tests tools
       - run: python -m unittest discover -s tests -v
+      - run: python -m unittest discover -s desktop/Tests -p "test_*.py" -v
+      - run: python -m unittest discover -s desktop/experimental/tests -p "test_*.py" -v
       - run: python -m compileall -q src tests tools
 
+  javascript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/live_status.test.js tests/network_layout.test.js
+
+  desktop-swift:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift run --package-path desktop DesktopCoreTests
+
+  # Privileged Linux gateway acceptance (e.g. desktop/qemu/tests/shaping_acceptance.py
+  # and live AF_PACKET/nftables checks in docs/validation.md) requires root network
+  # namespaces or physical gateway hardware and is intentionally outside ordinary CI.
   native:
     runs-on: ubuntu-24.04
     steps:
