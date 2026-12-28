@@ -1,5 +1,9 @@
 # DCNMC Engineering Report
 
+> This report was moved from the repository root to `docs/engineering-report.md`
+> during the public presentation rework. The agent log it references is kept
+> offline and is no longer tracked in this repository.
+
 **Initial review:** 2026-12-10 · **Remediation:** 2026-12-12 (see §13)
 **Engagement:** Independent engineering audit and production-readiness work on the
 Device-Centric Network Monitor & Controller (DCNMC), continuing directly from the
@@ -42,7 +46,7 @@ inspection and the prior accepted acceptance records:
 
 All 112+ historical tests, the two v1.1/v1.2 gateway acceptances, the
 observability upgrade (158–159 tests), the canvas and managed-policy lab
-validations recorded in `AGENT_LOG.md` were treated as verified history; the
+validations recorded in the development log (kept offline) were treated as verified history; the
 newly audited behavior below was independently re-verified in this engagement.
 
 ## 2. Baseline measurements (previous session, isolated local synthetic)
@@ -310,7 +314,7 @@ exposure; desktop sudo/tcpdump grant scope.
   only privileged-tested path (records: `docs/acceptance-2026-09-03.md`,
   `docs/acceptance-v1.1.0.md`, `docs/acceptance-v1.2-gateway.md`,
   `docs/acceptance-v1.2.0.md`, the observability-era gateway cutovers in
-  `AGENT_LOG.md`, and the 2026-12-11 integration deployment in §11.5 —
+  the development log (kept offline), and the 2026-12-11 integration deployment in §11.5 —
   which currently awaits adapter reattachment for its traffic-dependent
   checks).
 - **Desktop app:** operational controller/diagnostics for an existing gateway;
@@ -372,7 +376,7 @@ exposure; desktop sudo/tcpdump grant scope.
 - **Isolated working copy (complete, verified state):**
   `<macOS temp directory>/opencode/dcnmc-run`
   (authoritative tree + the full change set + this report +
-  `GATEWAY_DEPLOYMENT_PLAN.md` + bench scripts).
+  `docs/gateway-deployment.md` + bench scripts).
 - **Integrated authoritative repository:** the change set is applied to the
   working tree (uncommitted, alongside all pre-existing user work); HEAD
   unchanged at `a56348e`; no commits, stashes, or merges.
@@ -534,7 +538,7 @@ new expiry pass only writes when a stale claim exists).
 
 ### 11.4 Gateway deployment readiness
 
-`…/T/opencode/dcnmc-run/GATEWAY_DEPLOYMENT_PLAN.md` is the reversible,
+`docs/gateway-deployment.md` is the reversible,
 approval-gated procedure: build/backup/install stages with exact commands,
 an 11-point acceptance matrix (identity continuity, policy persistence,
 DHCP, forwarding, capture health, hijack negative test, bounded-state lab

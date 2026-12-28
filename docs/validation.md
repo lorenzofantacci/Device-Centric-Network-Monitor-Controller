@@ -304,7 +304,7 @@ never be run against an administrator table whose ownership is uncertain.
 
 ### 7. Final evidence record
 
-Record in `AGENT_LOG.md` or a release validation note:
+Record the result in a release validation note under `docs/`:
 
 - Ubuntu/kernel/Python/nft versions;
 - actual interface names and subnet;
