@@ -144,22 +144,12 @@ remove the DCNMC Application Support folder and its macOS preferences. This
 does not require deleting the VM, changing its SSH keys or touching the
 Ubuntu database. For rollback, quit DCNMC and move the saved app bundle back.
 
-## Architecture and Windows
+## Architecture
 
-The implementation uses AppKit/SwiftUI with system WKWebView. Tauri also
-supports system WebViews on macOS and Windows, but would introduce a Rust
-toolchain and a JavaScript-to-host boundary for the native UI. Electron
-would provide a consistent browser runtime with a bundled Chromium
-distribution. The native shell on this Mac leaves the Flask application
-and gateway protocol behind a narrow transport and keeps host commands out
-of webpage JavaScript.
-
-The VM lifecycle, host inventory, OpenSSH transport and web frontend have
-separate responsibilities. A Windows shell can reuse the Flask templates
-and APIs in WebView2 and implement Workstation lifecycle, USB enumeration
-and OS credential integration separately. The Apple Silicon VM uses Ubuntu
-ARM64. Prepare an independent x86-64 Ubuntu appliance for the ASUS TUF and
-rebuild native nDPI for that architecture. Move configuration and SQLite via
-a consistent backup, remap interface roles/MAC associations, and validate
-routing, capture and enforcement on the new appliance before making it the
-physical gateway.
+The app is native AppKit/SwiftUI with a system `WKWebView`; the Flask
+application and gateway protocol stay behind a narrow transport and host
+commands stay out of webpage JavaScript. The VM lifecycle, host inventory,
+OpenSSH transport and web frontend have separate responsibilities. The Apple
+Silicon VM is Ubuntu ARM64; an x86-64 appliance needs an independent Ubuntu
+image and a rebuilt native nDPI shim, validated on that appliance before it
+becomes the gateway.
