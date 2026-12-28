@@ -5,17 +5,23 @@ client traffic on a Linux gateway.
 
 ## Status
 
-Version 1.2.0 adds optional pinned nDPI 5.0 protocol/application evidence and
-bounded persistent completed-flow summaries. See
-[configuration, dependency, privacy and acceptance details](docs/ndpi.md).
-**Ubuntu 26.04 ARM64 gateway acceptance passed.** See the
-[gateway acceptance record](docs/acceptance-v1.2-gateway.md) for live nDPI,
-real-database migration/restart, physical block/unblock, packet comparisons
-and rollback evidence, including the limits of each check.
-The [v1.2.0 release record](docs/acceptance-v1.2.0.md) separates final local,
-native macOS, privileged gateway and physical-client evidence. The branch is
-ready for its manual merge and tag; no release tag is claimed here. The v1.1
-evidence below remains specific to that release.
+Version 1.2.0 added optional pinned nDPI 5.0 protocol/application evidence and
+bounded persistent completed-flow summaries, and passed its privileged Ubuntu
+26.04 ARM64 gateway acceptance. See
+[configuration, dependency, privacy and acceptance details](docs/ndpi.md) and
+the [gateway acceptance record](docs/acceptance-v1.2-gateway.md).
+
+Since v1.2.0 the application has gained live traffic analytics with security
+observations, an operator policy editor (device groups, bandwidth caps,
+quarantine and schedules), per-device bandwidth shaping, IPv6 observation with
+optional MAC-based IPv6 enforcement (lab-validated only), a redesigned canvas
+network map, and a macOS desktop application for gateway management. See
+[docs/observability.md](docs/observability.md) and
+[desktop/README.md](desktop/README.md). An independent engineering audit, the
+cross-MAC identity-hijack fix with regression evidence, bounded logical-device
+capacity, and the physical gateway deployment qualification are recorded in
+[DCNMC_ENGINEERING_REPORT.md](DCNMC_ENGINEERING_REPORT.md). The v1.1 and v1
+acceptance records below remain specific to those releases.
 
 
 The v1.1 identity milestone is complete. The application now keeps persistent
@@ -60,10 +66,20 @@ passed. See the
 - Reconciles those restrictions into the application-owned `inet dcnmc`
   nftables table, using an explicit ownership marker and kernel handle so a
   same-named unrelated table is preserved.
+- Retains bounded per-device, per-protocol traffic analytics and reports
+  fixed-window security observations. Both are evidence only and never drive
+  policy.
+- Offers an operator policy editor with device groups, bandwidth caps,
+  quarantine windows and scheduled restrictions, reconciled through the same
+  owned nftables table.
+- Optionally shapes per-device IPv4/IPv6 upload and download rates with
+  HTB/IFB from an operator-supplied plan, preserving an existing root queue.
+- Observes routed IPv6 addresses per device and, only when explicitly
+  enabled, enforces outbound IPv6 restrictions by known LAN MAC.
 
-It stores identity, restriction policy and bounded completed flow/classification
-summaries. Packet payloads are never persisted. Classification is observation
-only and never drives policy.
+It stores identity, restriction policy, bounded analytics summaries, and
+bounded completed flow/classification summaries. Packet payloads are never
+persisted. Classification and security observations never drive policy.
 
 ## Evidence model
 
@@ -145,10 +161,14 @@ dcnmc check-config --config PATH
 dcnmc replay --config PATH --pcap PATH [--pretty]
 dcnmc serve-replay --config PATH --pcap PATH
 dcnmc run --config PATH
+dcnmc hash-password
+dcnmc backup --config PATH --output PATH
+dcnmc shaping apply|status|remove --plan PATH
 ```
 
 `run` is the only command that opens live capture or invokes nftables, and only
-when `nftables.enabled = true`. The web service rejects non-loopback bind
+when `nftables.enabled = true`; `shaping apply` additionally owns Linux traffic
+control for its planned interfaces. The web service rejects non-loopback bind
 addresses.
 
 Configuration is strict: unknown sections or keys are rejected, private client
@@ -168,15 +188,21 @@ python -m unittest discover -s tests -v
 python -m compileall -q src tests tools
 ```
 
-The tests include dnsmasq parsing, address changes/reuse, identity persistence,
-logical policy following, a committed PCAP replay, multi-device endpoint collisions,
-TCP FIN/RST and expiry, UDP expiry, DNS context, SQLite reopen, nftables failure
-paths, hostile persisted values, CSRF, health reporting, and CLI output.
+The tests include dnsmasq parsing, address changes/reuse, identity persistence
+and recovery, logical policy following, a committed PCAP replay, multi-device
+endpoint collisions, TCP FIN/RST and expiry, UDP expiry, DNS context, SQLite
+reopen, nftables failure paths, hostile persisted values, CSRF, health
+reporting, CLI output, analytics retention, the operator policy editor, IPv6
+observation and shaping. The browser suites run with
+`node --test tests/*.test.js`; the macOS desktop core has its own Swift test
+target under `desktop/`.
 
 ## Honest limitations
 
-- IPv4 only. DHCP integration consumes dnsmasq state; DCNMC is not a DHCP
-  server.
+- The production datapath is IPv4. Routed IPv6 observation and optional
+  MAC-based IPv6 enforcement are implemented but lab-validated only; IPv6
+  classification and fragment reassembly remain pending. DHCP integration
+  consumes dnsmasq state; DCNMC is not a DHCP server.
 - TCP/UDP metadata flows, not TCP byte-stream reconstruction.
 - No IPv4 fragment reassembly, payload retention, TLS decryption, domain
   blocking, or security verdicts. Optional nDPI classification has encrypted
