@@ -99,7 +99,7 @@ From a checked-out, reviewed release tree on the gateway, first follow the
 [pinned native build and fresh-install procedure](ndpi.md#fresh-v120-install)
 if enabling optional nDPI classification. Then install the verified release
 wheel rather than an arbitrary working tree (substituting `<version>` with the
-target release, e.g. `1.3.0`):
+target release, e.g. `1.3.1`):
 
 ```bash
 sudo apt update
