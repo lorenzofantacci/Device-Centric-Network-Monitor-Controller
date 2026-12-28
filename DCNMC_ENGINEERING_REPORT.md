@@ -370,7 +370,7 @@ exposure; desktop sudo/tcpdump grant scope.
 ## 10. Artifacts and preservation
 
 - **Isolated working copy (complete, verified state):**
-  `/private/var/folders/2n/ywt9qfl1667__7bhc3ydfm_m0000gn/T/opencode/dcnmc-run`
+  `<macOS temp directory>/opencode/dcnmc-run`
   (authoritative tree + the full change set + this report +
   `GATEWAY_DEPLOYMENT_PLAN.md` + bench scripts).
 - **Integrated authoritative repository:** the change set is applied to the
@@ -813,8 +813,8 @@ capture during database contention and desktop wake handling. See §13.
 
 ## Appendix A — exact environment and commands
 
-- Working copy: `/private/var/folders/2n/ywt9qfl1667__7bhc3ydfm_m0000gn/T/opencode/dcnmc-run`
-- Python: `/Users/lorenzo/Documents/GitHub/Device-Centric-Network-Monitor-Controller/.venv/bin/python`
+- Working copy: `<macOS temp directory>/opencode/dcnmc-run`
+- Python: `<repository checkout>/.venv/bin/python`
   (Python 3.12.2, flask 3.1.3, scapy; no pytest installed anywhere — the
   suite is run with `unittest`)
 - Node: v24.1.0 (`node --test`)
