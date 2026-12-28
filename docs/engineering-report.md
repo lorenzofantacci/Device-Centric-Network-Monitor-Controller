@@ -1077,3 +1077,20 @@ retained offline in the build host's remediation evidence archive (including
 the controlled macOS wake retest directory). Its key records are the host
 timeline, power and VMX logs, native and physical NAT observations, capture
 accounting, both directional enforcement results and cleanup verification.
+
+---
+
+## 14. Prior privileged Linux capture and contention records (2026-12-02)
+
+Earlier privileged Linux laboratory benchmarks from the observability and
+capture-pipeline overhaul (preserved in repository Git history at commit
+`70c394d`) tested distinct workloads from the 1,228-byte veth runs in §13 and
+are summarised separately here for discoverability:
+
+| Experiment (privileged Linux lab) | Baseline | After fix | Scope & limits |
+| --- | --- | --- | --- |
+| 65 s transfer at 134.2 Mb/s (final capture wheel) | — | 0 socket drops; 5.26 CPU-s; 67.7 MiB peak RSS; 33/33 two-second API polls passed | Isolated Linux lab transfer; matched tcpdump IP packets and bytes |
+| 14,000 small packets/s (8 MiB socket buffer) | 4,221 / 84,038 drops (5.02%); socket saturated 8 MiB; 6.64 CPU-s capture thread (Scapy 55.7 µs/pkt) | 0 / 84,040 drops (0 / 84,037 in matched 8 MiB comparison, peaking at 392,640 B queued); 1.04 CPU-s capture thread (−84.3%) | Direct TCP/UDP fast path + raw batch drain; replay retains Scapy |
+| Deliberate 3.2 s SQLite write lock | 5,360 / 60,040 socket drops; 2.31 s tracker wait | 0 / 60,046 socket drops | Bounded 4,096-entry flow-summary queue + batched writes outside tracker lock + deferred repeat identity writes |
+| Concurrent 14,000 pkt/s UDP + API polling | 36,943 / 124,447 drops (29.7%); 990 / 1,200 TCP flows retained | 0 / 124,383 drops; 1,200 / 1,200 TCP flows retained | Isolated Linux lab stress test |
+| Two VMware clients sustained 385.1 Mb/s (65 s) | — | 0 / 61,647 socket drops; exact tcpdump IP-byte/packet match | Controlled two-client VMware lab transfer; not a physical WAN claim |

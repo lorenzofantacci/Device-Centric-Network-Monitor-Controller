@@ -2,9 +2,11 @@
 
 Monitor and restrict per-device traffic on a Linux gateway.
 
-DCNMC captures LAN traffic before NAT, attributes it to logical devices, and
-applies restrictions through an application-owned nftables table. One Python
-service with a loopback-only web UI, plus an optional macOS desktop app.
+DCNMC captures LAN traffic before NAT—where per-client addresses and MAC
+identities are still intact—attributes flows to persistent logical devices
+across DHCP lease changes, and applies restrictions through an
+application-owned nftables table. One Python service with a loopback-only web
+UI, plus an optional macOS desktop app.
 
 ![Network map](docs/images/network-map.png)
 
@@ -81,15 +83,29 @@ lab modes are experimental.
 
 ## Performance
 
+Each row below comes from an independent experiment; environments and workloads
+are not combined:
+
 | Metric | Result | Evidence kind |
 | --- | --- | --- |
-| Management snapshot (100 devices, 2k flows) | 43.4 ms → 5.9 ms | isolated local synthetic benchmark |
-| Tracker write path (SQLite) | ~60% higher throughput | isolated local synthetic benchmark |
-| Physical capture at 180 Mb/s | 0 kernel drops; 41.6% of one vCPU; ~108 MiB RSS (110,844 KiB) | physical gateway measurement |
-| Sustained capture on a veth pair | 6,000 pkt/s with 0 socket drops | isolated Linux measurement |
+| Management snapshot (100 devices, 2k flows) | 43.4 ms → 5.9 ms (−86%) | isolated local synthetic benchmark |
+| Tracker write path (SQLite, 30k packets) | 52,345 → 83,772 pkt/s (+60%) | isolated local synthetic benchmark |
+| Capture & SQLite contention (14k small pkt/s, 8 MiB buffer) | 4,221/84,038 → 0/84,040 drops; 5,360/60,040 → 0/60,046 under 3.2 s SQLite lock; 6.64 s → 1.04 s capture-thread CPU (−84%) | privileged Linux lab benchmark |
+| Sustained capture on a veth pair (1,228 B packets) | 6,000 pkt/s with 0/48,000 socket drops (saturates at 12,000 pkt/s) | isolated Linux measurement |
+| Physical gateway capture at 180 Mb/s (LAN-only TCP) | 0/326,161 kernel drops; 41.6% of one vCPU; ~108 MiB RSS (110,844 KiB) | physical gateway measurement |
 
 Measurements, methods and their limits are recorded in
 [docs/engineering-report.md](docs/engineering-report.md).
+
+## Validation status
+
+| Scope | Status | Evidence |
+| --- | --- | --- |
+| Synthetic PCAP replay demo | Verified | `tests/fixtures/reference.pcap` (12 packets, TEST-NET only) |
+| Automated CI regression | Passing on push | Python 3.11–3.13, JS UI, desktop Python, macOS Swift, Ubuntu native nDPI 5.0 |
+| Virtualised Linux lab (IPv4/IPv6, HTB/IFB shaping, nDPI) | Validated | Privileged namespace & disposable ARM64 overlay tests (§13–§14 of engineering report) |
+| Physical Ubuntu ARM64 IPv4 gateway | Validated (single-gateway) | USB WAN/LAN forwarding, DHCP transitions, nftables drop counters, nDPI 5.0 (`docs/acceptance-*.md`, engineering report) |
+| Experimental macOS QEMU / Apple Virtualization lab | Experimental | No physical USB adapter passthrough; lab-only |
 
 ## Documentation
 
@@ -103,6 +119,7 @@ Measurements, methods and their limits are recorded in
 | [docs/engineering-report.md](docs/engineering-report.md) | independent audit, fixes, benchmarks, deployment records |
 | [docs/gateway-deployment.md](docs/gateway-deployment.md) | reversible upgrade/rollback procedure |
 | [docs/physical-deployment.md](docs/physical-deployment.md) | proven physical topology |
+| [SECURITY.md](SECURITY.md) | security model, trust boundaries, vulnerability reporting |
 | `docs/acceptance-*.md` | per-release privileged acceptance records |
 
 ## Limitations
