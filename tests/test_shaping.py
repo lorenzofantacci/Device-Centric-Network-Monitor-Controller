@@ -14,7 +14,10 @@ from gateway_monitor.shaping import (
 class ShapingTests(unittest.TestCase):
     def test_preserve_root_requires_structured_class_readback_before_mutating(self):
         plan = ShapingPlan(
-            "lan0", "dcnifb0", 100, (DeviceRate("02:00:00:00:00:11", 3, 4),),
+            "lan0",
+            "dcnifb0",
+            100,
+            (DeviceRate("02:00:00:00:00:11", 3, 4),),
             download_ifb="dcnifb1",
         )
         controller = ShapingController(plan)

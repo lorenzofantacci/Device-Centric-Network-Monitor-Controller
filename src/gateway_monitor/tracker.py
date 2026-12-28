@@ -401,7 +401,10 @@ class TrafficTracker:
             attributed = attribute_packet(packet, self.config)
             try:
                 if attributed is None:
-                    if packet.ipv6_neighbor_source and self.config.ipv6_network is not None:
+                    if (
+                        packet.ipv6_neighbor_source
+                        and self.config.ipv6_network is not None
+                    ):
                         self._remember_ipv6_neighbor(packet)
                     self.packets_ignored += 1
                     return None
@@ -481,7 +484,8 @@ class TrafficTracker:
                 return touch.device, False
         with (
             self.identity_store.without_busy_wait()
-            if self._coalesce_identity_updates else nullcontext()
+            if self._coalesce_identity_updates
+            else nullcontext()
         ):
             return self._admit_packet_device(attributed)
 
@@ -537,11 +541,13 @@ class TrafficTracker:
     def _flush_identity_touches(self, *, invalidate: bool = False) -> None:
         # Only repeat observations of the current MAC/IP can be deferred.
         # Flush before leases, conflicting address evidence and shutdown.
-        self.identity_store.touch_observations([
-            (touch.device.device_id, mac, ip, touch.pending_at)
-            for (mac, ip), touch in self._identity_touches.items()
-            if touch.pending_at is not None
-        ])
+        self.identity_store.touch_observations(
+            [
+                (touch.device.device_id, mac, ip, touch.pending_at)
+                for (mac, ip), touch in self._identity_touches.items()
+                if touch.pending_at is not None
+            ]
+        )
         if invalidate:
             self._identity_touches.clear()
         else:
@@ -567,9 +573,14 @@ class TrafficTracker:
             self._sync_identity(identity)
         for key, touch in tuple(self._identity_touches.items()):
             mac, ip = key
-            if touch.device.device_id not in known or touch.device.mac != mac or (
-                ip not in touch.device.ipv6_addresses if ":" in ip
-                else touch.device.current_ip != ip
+            if (
+                touch.device.device_id not in known
+                or touch.device.mac != mac
+                or (
+                    ip not in touch.device.ipv6_addresses
+                    if ":" in ip
+                    else touch.device.current_ip != ip
+                )
             ):
                 del self._identity_touches[key]
 
@@ -599,7 +610,11 @@ class TrafficTracker:
                 self._identity_write_deferrals += 1
                 return 0
             changes = self.identity_store.expire_leases(timestamp)
-            if changes or self._seen_identity_prunes != self.identity_store.pruned_devices_total:
+            if (
+                changes
+                or self._seen_identity_prunes
+                != self.identity_store.pruned_devices_total
+            ):
                 self._refresh_device_states(timestamp)
             if changes and self._identity_changed:
                 self._identity_changed()
@@ -608,7 +623,10 @@ class TrafficTracker:
     def expire(self, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
         with self._lock:
-            if any(touch.pending_at is not None for touch in self._identity_touches.values()):
+            if any(
+                touch.pending_at is not None
+                for touch in self._identity_touches.values()
+            ):
                 try:
                     with self.identity_store.without_busy_wait():
                         self._flush_identity_touches()
@@ -645,7 +663,9 @@ class TrafficTracker:
     def network_snapshot(self, now: float | None = None) -> NetworkSnapshot:
         timestamp = time.time() if now is None else now
         with self._lock:
-            self._refresh_device_states(timestamp, expire=not self._coalesce_identity_updates)
+            self._refresh_device_states(
+                timestamp, expire=not self._coalesce_identity_updates
+            )
             # Group once instead of rescanning every flow for every device.
             active_by_device: dict[int, list[FlowState]] = defaultdict(list)
             for flow in self._active_flows.values():
@@ -665,8 +685,12 @@ class TrafficTracker:
                     key=lambda item: (item.current_ip is None, item.ip),
                 )
             )
-            total_upload = self._pruned_upload_bytes + sum(item.upload_bytes for item in devices)
-            total_download = self._pruned_download_bytes + sum(item.download_bytes for item in devices)
+            total_upload = self._pruned_upload_bytes + sum(
+                item.upload_bytes for item in devices
+            )
+            total_download = self._pruned_download_bytes + sum(
+                item.download_bytes for item in devices
+            )
         return NetworkSnapshot(
             generated_at=timestamp,
             total_upload_bytes=total_upload,
@@ -795,7 +819,9 @@ class TrafficTracker:
     ) -> DeviceSnapshot | None:
         timestamp = time.time() if now is None else now
         with self._lock:
-            self._refresh_device_states(timestamp, expire=not self._coalesce_identity_updates)
+            self._refresh_device_states(
+                timestamp, expire=not self._coalesce_identity_updates
+            )
             device = self._lookup_device(device_identifier)
             return self._device_snapshot(device, timestamp) if device else None
 
@@ -1307,7 +1333,8 @@ class TrafficTracker:
                 "flow_evictions": self.evicted_flows,
                 "identity": {
                     "pending_touches": sum(
-                        touch.pending_at is not None for touch in self._identity_touches.values()
+                        touch.pending_at is not None
+                        for touch in self._identity_touches.values()
                     ),
                     "touch_limit": IDENTITY_TOUCH_LIMIT,
                     "write_deferrals": self._identity_write_deferrals,

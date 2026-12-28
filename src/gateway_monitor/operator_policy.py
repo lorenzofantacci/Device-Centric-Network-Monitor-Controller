@@ -167,7 +167,11 @@ class OperatorStore:
             return tuple(Rule(rule_id=key, **json.loads(body)) for key, body in rows)
 
     def save(
-        self, rule: Rule, *, replace_id: int | None = None, expected: str = "",
+        self,
+        rule: Rule,
+        *,
+        replace_id: int | None = None,
+        expected: str = "",
         require_existing_device: bool = False,
     ) -> int:
         rule.validate()
@@ -177,9 +181,12 @@ class OperatorStore:
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             if require_existing_device and rule.device is not None:
-                if self._db.execute(
-                    "SELECT 1 FROM devices WHERE device_id=?", (rule.device,)
-                ).fetchone() is None:
+                if (
+                    self._db.execute(
+                        "SELECT 1 FROM devices WHERE device_id=?", (rule.device,)
+                    ).fetchone()
+                    is None
+                ):
                     raise KeyError(rule.device)
             if replace_id is None:
                 if (

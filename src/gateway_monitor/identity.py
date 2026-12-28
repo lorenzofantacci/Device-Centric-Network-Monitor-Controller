@@ -179,7 +179,9 @@ class IdentityStore:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
         self._connection = sqlite3.connect(
-            str(database_path), check_same_thread=False, isolation_level=None,
+            str(database_path),
+            check_same_thread=False,
+            isolation_level=None,
             timeout=timeout,
         )
         self._connection.row_factory = sqlite3.Row
@@ -410,7 +412,8 @@ class IdentityStore:
                 )
                 if updated.rowcount:
                     self._connection.execute(
-                        "UPDATE devices SET last_seen=max(last_seen, ?) WHERE device_id=?",
+                        "UPDATE devices SET last_seen=max(last_seen, ?) "
+                        "WHERE device_id=?",
                         (timestamp, device),
                     )
                     self._connection.execute(
@@ -541,12 +544,15 @@ class IdentityStore:
     def expire_leases(self, now: float | None = None) -> int:
         timestamp = time.time() if now is None else now
         with self._lock:
-            dhcp_due = self._connection.execute(
-                """SELECT 1 FROM device_addresses
+            dhcp_due = (
+                self._connection.execute(
+                    """SELECT 1 FROM device_addresses
                        WHERE current = 1 AND source = 'dhcp'
                     AND lease_expires_at <= ? LIMIT 1""",
-                (timestamp,),
-            ).fetchone() is not None
+                    (timestamp,),
+                ).fetchone()
+                is not None
+            )
             packet_due = self._has_stale_packet_current(timestamp)
             if not dhcp_due and not packet_due:
                 return 0
@@ -995,7 +1001,8 @@ class IdentityStore:
             # Read desired policy on this connection. In an admission write
             # transaction a concurrent policy save cannot race this decision.
             tables = {
-                row[0] for row in self._connection.execute(
+                row[0]
+                for row in self._connection.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
             }
@@ -1003,13 +1010,16 @@ class IdentityStore:
             for table in ("blocked_logical_devices", "blocked_logical_destinations"):
                 if table in tables:
                     protected.update(
-                        row[0] for row in self._connection.execute(
+                        row[0]
+                        for row in self._connection.execute(
                             f"SELECT device_id FROM {table}"
                         )
                     )
             if "operator_rules" in tables:
                 groups = set()
-                for (body,) in self._connection.execute("SELECT body FROM operator_rules"):
+                for (body,) in self._connection.execute(
+                    "SELECT body FROM operator_rules"
+                ):
                     rule = json.loads(body)
                     if rule.get("device") is not None:
                         protected.add(rule["device"])
@@ -1017,7 +1027,8 @@ class IdentityStore:
                         groups.add(rule["group"])
                 if groups:
                     protected.update(
-                        device for device, group in self.groups().items()
+                        device
+                        for device, group in self.groups().items()
                         if group in groups
                     )
             if self.protected_device_ids is not None:

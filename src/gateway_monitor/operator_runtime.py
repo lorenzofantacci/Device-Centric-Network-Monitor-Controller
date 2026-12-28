@@ -84,7 +84,9 @@ class OperatorRuntime:
                 ),
             )
         self.store.save(
-            rule, replace_id=replace_id, expected=revision,
+            rule,
+            replace_id=replace_id,
+            expected=revision,
             require_existing_device=shared_database,
         )
         self.changed()
@@ -94,9 +96,12 @@ class OperatorRuntime:
         macs, groups = self.identities.policy_targets()
         missing = [
             {"rule_id": rule.rule_id, "device_id": rule.device}
-            for rule in rules if rule.device is not None and rule.device not in macs
+            for rule in rules
+            if rule.device is not None and rule.device not in macs
         ]
-        valid = tuple(rule for rule in rules if rule.device is None or rule.device in macs)
+        valid = tuple(
+            rule for rule in rules if rule.device is None or rule.device in macs
+        )
         return resolve(valid, groups, now), macs, missing
 
     def snapshot(self) -> dict:
@@ -175,7 +180,8 @@ class OperatorRuntime:
             # Let address-change reconciliation keep the projection current in
             # between scheduler ticks. Check the actual kernel independently.
             self.firewall.project_managed(
-                blocks, destinations,
+                blocks,
+                destinations,
                 reapply=reapply or epoch != self._reconciled_epoch,
             )
             self._reconciled_epoch = epoch
@@ -220,9 +226,7 @@ class OperatorRuntime:
             "unshaped_devices": [
                 device
                 for device, up, down, _ in wanted.rates
-                if (up or down)
-                and shape["enabled"]
-                and macs[device] is None
+                if (up or down) and shape["enabled"] and macs[device] is None
             ],
             "pending": False,
         }

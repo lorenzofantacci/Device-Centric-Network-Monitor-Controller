@@ -280,11 +280,15 @@ class PolicyStore:
     def _require_persistable_identity(self, device_id: int) -> None:
         # Serialize against identity eviction on deployments sharing this DB.
         self._connection.execute("BEGIN IMMEDIATE")
-        if self._connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='devices'"
-        ).fetchone() and self._connection.execute(
-            "SELECT 1 FROM devices WHERE device_id=?", (device_id,)
-        ).fetchone() is None:
+        if (
+            self._connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='devices'"
+            ).fetchone()
+            and self._connection.execute(
+                "SELECT 1 FROM devices WHERE device_id=?", (device_id,)
+            ).fetchone()
+            is None
+        ):
             raise PolicyValidationError("logical device does not exist")
 
 
@@ -841,7 +845,9 @@ class PolicyManager:
 
     def missing_logical_targets(self, known: dict[int, str | None]) -> tuple[int, ...]:
         targets = set(self.store.blocked_logical_devices())
-        targets.update(device for device, _ in self.store.blocked_logical_destinations())
+        targets.update(
+            device for device, _ in self.store.blocked_logical_destinations()
+        )
         return tuple(sorted(targets.difference(known)))
 
     def set_device_blocked(self, device_ip: str, blocked: bool) -> None:

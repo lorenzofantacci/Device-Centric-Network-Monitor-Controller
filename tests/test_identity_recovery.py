@@ -53,10 +53,15 @@ class IdentityRecoveryTests(unittest.TestCase):
         source = LivePacketSource("lan0")
         source.capture_ready = True
         self.runtime = OperatorRuntime(self.store, self.identities, firewall, source)
-        self.history = HistoryStore(self.db, HistoryConfig(enabled=True), defer_writes=True)
+        self.history = HistoryStore(
+            self.db, HistoryConfig(enabled=True), defer_writes=True
+        )
         self.addCleanup(self.history.close)
         self.tracker = TrafficTracker(
-            config, self.identities, history=self.history, coalesce_identity_updates=True
+            config,
+            self.identities,
+            history=self.history,
+            coalesce_identity_updates=True,
         )
         self.addCleanup(self.tracker.close)
 
@@ -97,7 +102,9 @@ class IdentityRecoveryTests(unittest.TestCase):
         state = self.runtime.snapshot()
         self.assertEqual(state["effective_blocks"], (1,))
         self.assertEqual([rate["upload_mbps"] for rate in state["rates"]], [25])
-        self.assertEqual(state["invalid_targets"][0], {"rule_id": invalid, "device_id": 90})
+        self.assertEqual(
+            state["invalid_targets"][0], {"rule_id": invalid, "device_id": 90}
+        )
         self.assertEqual(len(state["invalid_targets"]), 2)
 
     def test_contention_and_churn_preserve_committed_identity_and_flow_history(self):
@@ -113,7 +120,9 @@ class IdentityRecoveryTests(unittest.TestCase):
                 refresh = pool.submit(self.tracker.refresh_identities, now=102)
                 self.assertEqual(refresh.result(timeout=1), 0)
                 for timestamp in (102, 103, 104):
-                    self.assertIsNotNone(pool.submit(self.observe, timestamp).result(timeout=1))
+                    self.assertIsNotNone(
+                        pool.submit(self.observe, timestamp).result(timeout=1)
+                    )
                 self.assertIsNone(pool.submit(self.observe, 104, 13).result(timeout=1))
                 diagnostics = self.tracker.diagnostics()["identity"]
                 self.assertEqual(diagnostics["pending_touches"], 1)
@@ -124,7 +133,9 @@ class IdentityRecoveryTests(unittest.TestCase):
         self.assertIsNotNone(self.observe(105, 13))
         self.runtime.tick(106)
         self.assertEqual(self.runtime.snapshot()["effective_blocks"], (1,))
-        self.assertEqual({row["id"] for row in self.tracker.live_summary(106)["devices"]}, {1, 3})
+        self.assertEqual(
+            {row["id"] for row in self.tracker.live_summary(106)["devices"]}, {1, 3}
+        )
         self.assertIsNone(self.tracker.device_snapshot("10.0.10.12", now=106))
         self.history.flush(106)
         with sqlite3.connect(self.db) as db:
