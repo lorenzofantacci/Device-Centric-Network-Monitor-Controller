@@ -15,7 +15,7 @@ class ArtifactTests(unittest.TestCase):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
             "project"
         ]
-        self.assertEqual(project["version"], "1.2.0")
+        self.assertEqual(project["version"], "1.3.0")
         self.assertEqual(__version__, project["version"])
         self.assertEqual(project["license"], "MIT")
         self.assertEqual(
