@@ -85,7 +85,7 @@ lab modes are experimental.
 | --- | --- | --- |
 | Management snapshot (100 devices, 2k flows) | 43.4 ms → 5.9 ms | isolated local synthetic benchmark |
 | Tracker write path (SQLite) | ~60% higher throughput | isolated local synthetic benchmark |
-| Physical capture at 180 Mb/s | 0 kernel drops; 41.6% of one vCPU; ~111 MiB RSS | physical gateway measurement |
+| Physical capture at 180 Mb/s | 0 kernel drops; 41.6% of one vCPU; ~108 MiB RSS (110,844 KiB) | physical gateway measurement |
 | Sustained capture on a veth pair | 6,000 pkt/s with 0 socket drops | isolated Linux measurement |
 
 Measurements, methods and their limits are recorded in
@@ -125,11 +125,19 @@ Measurements, methods and their limits are recorded in
 ruff check src tests tools
 ruff format --check src tests tools
 python -m unittest discover -s tests
-node --test tests/*.test.js
+python -m unittest discover -s desktop/Tests -p "test_*.py"
+python -m unittest discover -s desktop/experimental/tests -p "test_*.py"
+node --test tests/live_status.test.js tests/network_layout.test.js
+swift run --package-path desktop DesktopCoreTests   # macOS 14+
 ```
 
-CI runs these on push, plus a native nDPI job that builds the pinned 5.0
-dependency from source.
+CI runs the Python regression, desktop gateway-probe, and experimental appliance
+seed suites across Python 3.11–3.13 on Linux, the JavaScript UI tests on Node.js
+22, `DesktopCoreTests` on macOS, and a native Linux job that builds the pinned
+nDPI 5.0 dependency from source. Privileged Linux gateway acceptance (including
+`desktop/qemu/tests/shaping_acceptance.py` and the live checks in
+[docs/validation.md](docs/validation.md)) requires root network namespaces or
+physical gateway hardware and is run separately from CI.
 
 ## License
 

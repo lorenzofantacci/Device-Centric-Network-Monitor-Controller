@@ -1,37 +1,34 @@
 # DCNMC gateway deployment plan (reversible, approval-gated)
 
-**Scope:** deploy the integration-verified change set (identity hijack guard,
-bounded device capacity, packet-current inactivity horizon, expiry-worker
-resilience, snapshot/query performance work) to the physical Ubuntu 26.04
-ARM64 gateway, with an explicit acceptance matrix and a tested rollback path.
+**Scope:** deploy a verified DCNMC release wheel (including the identity hijack
+guard, bounded device capacity, packet-current inactivity horizon, expiry-worker
+resilience, and snapshot/query performance work) to an Ubuntu 26.04 ARM64
+gateway, with an explicit acceptance matrix and a tested rollback path.
 
-**Not executed by this engagement.** Nothing in this plan runs until the
-operator approves the downtime window. The active gateway is never touched by
-this document.
+**Operational note:** nothing in this runbook runs automatically; execute it
+only inside an operator-approved maintenance window. The December 2026 gateway
+deployment and acceptance results obtained with this procedure are recorded in
+[docs/engineering-report.md](engineering-report.md).
 
-## 0. Preconditions (all verified already)
+## 0. Preconditions
 
-- The change set applies cleanly: `git apply --check dcnmc-fix-all.patch` is
-  clean against `a56348e` + the existing uncommitted work.
-- 180 Python tests pass on macOS (4 expected native-nDPI skips); the same
-  suite historically passes with zero skips on Ubuntu with native nDPI.
+- All automated Python, JavaScript, and desktop regression suites pass on the
+  target release commit.
 - Reference fixture replay is unchanged: 12 packets, 2 devices, 3 flows,
   0 errors, 0 ignored.
-- Pre-integration backup of the whole dirty tree exists at
-  `…/T/opencode/dcnmc-backup-20261210/` (tracked diff + tarball + SHA256).
+- A verified pre-upgrade backup of the gateway state and prior wheel is in
+  place before stopping the service.
 
-## 1. Build stage (Mac, isolated)
+## 1. Build stage (isolated build host)
 
 ```sh
-# On the Mac, from an integration worktree (NOT the live checkout):
-git apply dcnmc-fix-all.patch           # already applied there
-# wheel build with the standard build frontend, as in every prior release:
+# Build the wheel from a clean checkout of the target release commit:
 python -m build --wheel --outdir dist/
 shasum -a 256 dist/device_centric_network_monitor-*.whl
 ```
 
-Record the wheel filename and SHA-256. Copy to the gateway via the existing
-SSH alias (`nmc-gateway`).
+Record the wheel filename and SHA-256. Copy the wheel to the gateway over SSH
+using your configured gateway SSH alias.
 
 ## 2. Gateway backup stage (before any install)
 
@@ -117,8 +114,8 @@ touched by install, install-failure, or rollback paths.
 
 ## 6. Explicit non-goals
 
-- No downtime is scheduled by this engagement.
+- No unscheduled downtime.
 - No firewall or NAT edit outside the application's owned table.
 - No config rewrite: the shipped defaults keep current behavior except the
   two bounded protections, which are operator-tunable.
-- The physical gateway's dashboards/other agents keep running throughout.
+- Unrelated gateway services and routing keep running throughout.

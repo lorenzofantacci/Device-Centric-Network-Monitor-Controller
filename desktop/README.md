@@ -74,7 +74,8 @@ dashboard. A dropped session is recreated on the next status check. Existing
 development tunnels play no role in startup. SSH host keys and router
 passwords are managed by their respective services. The HTTP and HTTPS connectivity
 probes detect an HTTP redirect combined with a failed HTTPS probe as a
-possible captive portal. ASK4 authorization is managed by ASK4.
+possible captive portal. Upstream captive-portal authorization is managed by
+the network provider.
 
 ## Operation and recovery
 

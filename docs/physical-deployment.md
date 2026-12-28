@@ -14,9 +14,9 @@ evidence; it does not make VMware a software requirement.
 
 ```text
 house router 192.168.70.1
-  -> USB Ethernet WAN enxc8a362bdedc6 (DHCP/default route)
+  -> USB Ethernet WAN enx-wan (DHCP/default route)
   -> Ubuntu gateway VM (forwarding, nftables, NAT, dnsmasq, DCNMC)
-  -> USB Ethernet LAN enx6c1ff7eb5071 (10.0.10.1/24)
+  -> USB Ethernet LAN enx-lan (10.0.10.1/24)
   -> D-Link COVR-2200 Point A in Bridge Mode
   -> Wi-Fi clients
 

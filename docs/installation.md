@@ -95,18 +95,20 @@ unhealthy while packet capture continues.
 
 ## 5. Install the application
 
-From a checked-out, reviewed v1.2.0 tree on the gateway, first follow the
-[pinned native build and fresh-install procedure](ndpi.md#fresh-v120-install).
-Then install the verified v1.2.0 wheel rather than an arbitrary working tree:
+From a checked-out, reviewed release tree on the gateway, first follow the
+[pinned native build and fresh-install procedure](ndpi.md#fresh-v120-install)
+if enabling optional nDPI classification. Then install the verified release
+wheel rather than an arbitrary working tree (substituting `<version>` with the
+target release, e.g. `1.3.0`):
 
 ```bash
 sudo apt update
 sudo apt install -y python3-venv nftables dnsmasq tcpdump tshark
 sudo install -d -m 0755 /opt/dcnmc
-sha256sum --check device_centric_network_monitor-1.2.0-py3-none-any.whl.sha256
+sha256sum --check device_centric_network_monitor-<version>-py3-none-any.whl.sha256
 sudo python3 -m venv /opt/dcnmc/venv
 sudo /opt/dcnmc/venv/bin/python -m pip install \
-  ./device_centric_network_monitor-1.2.0-py3-none-any.whl
+  ./device_centric_network_monitor-<version>-py3-none-any.whl
 sudo install -D -m 0644 deploy/config.toml /etc/dcnmc/config.toml
 sudo install -D -m 0644 deploy/dcnmc.service \
   /etc/systemd/system/dcnmc.service

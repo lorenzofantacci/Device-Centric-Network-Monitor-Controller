@@ -8,9 +8,10 @@ remains v1.1.0 `c29c706`; no merge or release tag was made.
 ## Platform, dependency and installation
 
 **Privileged Linux gateway validation:** Ubuntu 26.04 LTS, aarch64, on the
-existing `nmc-gateway` VM. The physical interfaces, AP, upstream router and Mac
+existing gateway VM. The physical interfaces, AP, upstream router and Mac
 network configuration were preserved. WAN default remains via `192.168.70.1`
-on `enxc8a362bdedc6`; LAN remains `10.0.10.1/24` on `enx6c1ff7eb5071`.
+on the physical USB WAN interface (`enx-wan`); LAN remains `10.0.10.1/24` on
+the physical USB LAN interface (`enx-lan`).
 Management `enp2s0` does not supply the Internet default.
 
 Installed nDPI tag **5.0**, source commit

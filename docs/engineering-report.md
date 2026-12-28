@@ -1,8 +1,11 @@
 # DCNMC Engineering Report
 
 > This report was moved from the repository root to `docs/engineering-report.md`
-> during the public presentation rework. The agent log it references is kept
-> offline and is no longer tracked in this repository.
+> during the public presentation rework. The development log, scratch patch
+> files, raw benchmark scripts, and local backup archives referenced in the
+> historical sections below are retained offline and are not tracked in this
+> repository; interface names encoding hardware MAC addresses and site-specific
+> ISP details have been genericised.
 
 **Initial review:** 2026-12-10 · **Remediation:** 2026-12-12 (see §13)
 **Engagement:** Independent engineering audit and production-readiness work on the
@@ -107,8 +110,8 @@ app-layer traffic; WAN-capture unsupported.
 
 ## 4. Implemented fixes
 
-All fixes were first implemented and verified in the isolated working copy
-(`.../T/opencode/dcnmc-run`); during the second session (§11) the change set
+All fixes were first implemented and verified in an isolated audit working copy
+(retained offline); during the second session (§11) the change set
 was also applied to the authoritative repository's working tree with a
 verified pre-integration backup, without committing or merging. The complete
 change set is exactly 15 files (6 source, 7 test, config example, and
@@ -373,41 +376,29 @@ exposure; desktop sudo/tcpdump grant scope.
 
 ## 10. Artifacts and preservation
 
-- **Isolated working copy (complete, verified state):**
-  `<macOS temp directory>/opencode/dcnmc-run`
-  (authoritative tree + the full change set + this report +
-  `docs/gateway-deployment.md` + bench scripts).
-- **Integrated authoritative repository:** the change set is applied to the
-  working tree (uncommitted, alongside all pre-existing user work); HEAD
-  unchanged at `a56348e`; no commits, stashes, or merges.
-- **Patches (transfer mechanism), temp workspace root:**
-  - `dcnmc-fix-all.patch` — combined, applies cleanly (`git apply --check`
-    verified, and applied) against the authoritative tree.
-  - `dcnmc-fix-<path>.patch` — 15 per-file diffs in the review format.
-- **Backups:**
-  - `~/Library/Application Support/DCNMC/integration-backup-20261210/` —
-    pre-integration restore kit for all 46 pre-existing dirty entries
+- **Isolated working copy (complete, verified state):** retained offline in a
+  temporary audit workspace (authoritative tree + the full change set + this
+  report + `docs/gateway-deployment.md` + offline benchmark scripts).
+- **Integrated authoritative repository:** the change set was applied to the
+  working tree (later committed on `main` ahead of v1.3.0).
+- **Patches (transfer mechanism, retained offline):**
+  - `dcnmc-fix-all.patch` — combined diff (`git apply --check` verified and
+    applied cleanly).
+  - `dcnmc-fix-<path>.patch` — 15 per-file diffs in review format.
+- **Backups (retained offline on the build host and gateway):**
+  - Pre-integration restore kit for all 46 pre-existing dirty entries
     (tracked diff + 118-file tarball + SHA256SUMS + manifest at HEAD
-    `a56348e`; checksum-verified after relocation from temp storage).
+    `a56348e`, checksum-verified).
   - Gateway: `/var/backups/dcnmc-integration/20261211T000649Z/` (root-only)
     — pre-deployment database backup + live copy + ruleset + systemd unit +
     previous installed `site-packages/gateway_monitor` snapshot, taken
     during the approved window (§11.5).
-  - `~/Library/Application Support/DCNMC/integration-build-20261211/` — the
-    deployed wheel (SHA-256 `0a60146a…f40a14`), the gateway lab acceptance
-    script, and their SHA256SUMS.
-- **Benchmark evidence (all preserved):** `baseline.json`, `after.json`,
-  `after2.json` (previous session), `after-integration.json` (integrated
-  tree), plus `bench_baseline.py`, `bench_hotspots.py`, `bench_loop.py`,
-  `bench_loop2.py` in the working copy.
-- **Functional evidence:** `repro_hijack.py` (hijack verdict script),
-  `dashboard-evidence.jpeg` (network map + device inspector screenshot),
-  `desktop-staging/DCNMC.app` (rebuilt, ad-hoc signed production bundle,
-  3.5 MB, isolated).
-- **Authoritative repository integrity:** after integration 54 dirty
-  entries = all 46 pre-existing entries + this report + the deployment plan
-  + the six files the patch newly modified; 0 stashes; no commits/merges.
-- **Pristine audit reference copy:** `…/T/opencode/dcnmc-audit`.
+  - Deployed wheel (SHA-256 `0a60146a…f40a14`), gateway lab acceptance script,
+    and their SHA256SUMS.
+- **Benchmark and functional evidence (retained offline):** `baseline.json`,
+  `after.json`, `after2.json`, `after-integration.json`, offline benchmark and
+  reproduction scripts, dashboard evidence screenshot, and isolated staging
+  bundle (`DCNMC.app`, ad-hoc signed, 3.5 MB).
 
 ## 11. Final integration and validation phase (2026-12-10, second session)
 
@@ -418,7 +409,7 @@ identity weaknesses fixed and the desktop application rebuilt and tested.
 ### 11.1 Backup and integration into the authoritative repository
 
 - **Backup before integration** (verify-only snapshot, nothing modified):
-  `…/T/opencode/dcnmc-backup-20261210/` contains the complete restore kit for
+  offline pre-integration backup archive contains the complete restore kit for
   the 46 pre-existing dirty entries + the pre-existing untracked report:
   `dirty-manifest.txt` (47 porcelain entries at HEAD `a56348e`),
   `authoritative-tracked-changes.patch` (243,247 bytes, SHA-256
@@ -513,8 +504,7 @@ new expiry pass only writes when a stale claim exists).
 
 - `desktop/build-app.sh` rebuilt the production bundle (identifier
   `org.dcnmc.desktop`, ad-hoc signed, `codesign --verify --strict` clean)
-  into an isolated staging path
-  (`…/T/opencode/desktop-staging/DCNMC.app`, 3.5 MB); the installed
+  into an isolated staging path (3.5 MB, retained offline); the installed
   `/Applications/DCNMC.app` and all prior build outputs were not touched.
 - **Swift core harness: 12/12 checks passed**; gateway-probe fixtures **3/3**;
   experimental seed fixtures **3/3**.
@@ -534,7 +524,7 @@ new expiry pass only writes when a stale claim exists).
   header to "Enforcement: confirmed", showed `Desired addresses:
   10.0.10.11` on `/policies` and cleared to `None` after unblock, with
   `/healthz` `ok: true` once enforcement synchronized; **zero browser
-  console errors**. Screenshot: `…/T/opencode/dashboard-evidence.jpeg`.
+  console errors** (screenshot retained offline).
 
 ### 11.4 Gateway deployment readiness
 
@@ -557,7 +547,7 @@ was made at any point.
 
 **Pre-deployment findings (read-only).** The gateway VM had rebooted ~15
 minutes earlier and its two physical USB Ethernet adapters (Realtek WAN
-`enxc8a362bdedc6`, ASIX LAN `enx6c1ff7eb5071`) were detached — absent from
+`enx-wan-prev`, ASIX LAN `enx-lan`) were detached — absent from
 the Mac's USB tree entirely. Consequences observed before any change: no
 default route, LAN interface without IPv4, capture unavailable
 (`[Errno 19] interface … absent`), `/healthz` 503 for that reason alone.
@@ -637,13 +627,13 @@ Fusion console situation with `vmrun stop soft` + `vmrun start gui` (the GUI
 start attaches the adapters that a headless start leaves unclaimed).
 
 **Adapter and WAN state.** Both adapters enumerate in the guest:
-`enx6c1ff7eb5071` (ASIX AX88179B, LAN) with **10.0.10.1/24** and
-`enx04bf1b40882b` (Realtek RTL8153, VID/PID `0bda:8153`) with a DHCP
+`enx-lan` (ASIX AX88179B, LAN) with **10.0.10.1/24** and
+`enx-wan` (Realtek RTL8153, VID/PID `0bda:8153`) with a DHCP
 default route via the upstream router. **Recorded change:** the WAN adapter identity
 and upstream differ from every previous record (historical: Realtek
-`enxc8a362bdedc6` on the ASK4 line at 192.168.70.x); the current WAN is the
-dock's RTL8153 port on a the upstream DHCP network upstream. Functional WAN was proven
-twice independently (HTTPS 200 to ask4.com and to google.com). Applications
+`enx-wan-prev` on the previous upstream line at 192.168.70.x); the current WAN is the
+dock's RTL8153 port on the upstream DHCP network. Functional WAN was proven
+twice independently (HTTPS 200 to the upstream provider domain and to google.com). Applications
 should treat the WAN interface as DHCP-driven and identity-agnostic — DCNMC
 does (its config only pins the LAN interface).
 
@@ -666,7 +656,7 @@ deployed build's lease worker ingested it (`dhcp_active_leases: 1`,
 address after the lease-file reset — its previous address remains as
 temporal evidence on the same logical identity).
 
-**DNS — pass.** `dig @10.0.10.1 ask4.com` resolved (62.100.205.213) over the
+**DNS — pass.** `dig @10.0.10.1 <upstream-domain>` resolved over the
 LAN interface.
 
 **Device attribution — pass.** Live byte counters attributed real traffic to
@@ -680,9 +670,9 @@ the deployed build: 608 packets presented, 160 completed classifications,
 TLS and Apple (iCloud) — matching the historical physical profile.
 
 **NAT — pass.** A burst-triggered dual capture (45 s) matched **3,998 phone
-packets on LAN against 4,000 on WAN** with both public unicast endpoints
-(`a routed local-upstream host` — a routed local-upstream host — and
-`57.144.62.192:443`) covered on both sides (the ±2 offset is the two
+packets on LAN against 4,000 on WAN** with both external unicast endpoints
+(a routed local-upstream host and an external HTTPS endpoint on port 443)
+covered on both sides (the ±2 offset is the two
 tcpdumps' start skew). This proves forwarded, translated client traffic,
 not just the gateway's own connectivity checks.
 
@@ -817,12 +807,12 @@ capture during database contention and desktop wake handling. See §13.
 
 ## Appendix A — exact environment and commands
 
-- Working copy: `<macOS temp directory>/opencode/dcnmc-run`
+- Working copy: isolated audit working copy (retained offline)
 - Python: `<repository checkout>/.venv/bin/python`
   (Python 3.12.2, flask 3.1.3, scapy; no pytest installed anywhere — the
   suite is run with `unittest`)
 - Node: v24.1.0 (`node --test`)
-- Ruff binary: `.../T/opencode/ruff` (0.16.5; check + format verification)
+- Ruff binary: `ruff` 0.16.5 (check + format verification)
 - All test/lint/benchmark commands were run read-only with respect to the
   authoritative repository and its `.venv` (no installs, no network
   configuration, no privileged commands).
@@ -972,7 +962,7 @@ PYTHONPATH=src:. unshare --mount --propagation private --net \
   Guest access was unavailable during the initial review. After recovery,
   preflight verified all 37 installed files against the rollback wheel.
 - Backup copies of the installed Mac app and VMX were hash-verified
-  under `~/Library/Application Support/DCNMC/remediation-backup-20261212.LIcka6/`.
+  under the build host's offline remediation backup directory.
   The earlier Mac rollback artifacts also passed their stored manifests.
 
 ### Physical deployment and recovery
@@ -981,8 +971,8 @@ The gateway runs `81746fb` and the installed desktop runs `8da890e`.
 Deployment on 12 December 2026 verified all 37 installed Python files
 against the staged and source-matched wheel and checked the installed desktop
 executable against the staged hash above. Native nDPI reported version
-`5.0.0-1-375f99e`. The complete guest rollback at
-`/var/backups/dcnmc-recovery-20261212T204839Z.YDUYU7` passed all 12 checksum
+`5.0.0-1-375f99e`. The complete guest rollback under
+`/var/backups/dcnmc-recovery-20261212T204839Z/` passed all 12 checksum
 checks before deployment and again before the Mac sleep test. The extracted
 local copy, archived guest backup and original desktop app were retained.
 The deployed guest SQLite database and rollback database passed integrity
@@ -1083,8 +1073,7 @@ is unreachable, retain the host, USB and VMX logs and stop power retries.
 Recover with explicit approval using the existing VM and verified backups.
 
 Raw logs, benchmark scripts, staged binaries and checksum manifests are
-retained in `~/Library/Application Support/DCNMC/remediation-evidence-20261212/`.
-The controlled Mac run is in `macos-wake-retest-20261212.rxuiSf/`. Its key
-records are the host timeline, power and VMX logs, native and physical NAT
-observations, capture accounting, both directional enforcement results
-and cleanup verification.
+retained offline in the build host's remediation evidence archive (including
+the controlled macOS wake retest directory). Its key records are the host
+timeline, power and VMX logs, native and physical NAT observations, capture
+accounting, both directional enforcement results and cleanup verification.

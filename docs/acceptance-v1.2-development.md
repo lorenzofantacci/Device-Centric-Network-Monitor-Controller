@@ -81,10 +81,11 @@ needed no further native inspection after completion.
 
 ## Privileged Linux gateway validation still required
 
-Read-only inspection of `nmc-gateway` confirmed Ubuntu 26.04 LTS aarch64,
+Read-only inspection of the gateway VM confirmed Ubuntu 26.04 LTS aarch64,
 active/healthy v1.1 service, no normalization errors at the inspected snapshot,
-physical WAN default via 192.168.70.1 on enxc8a362bdedc6, LAN on
- enx6c1ff7eb5071 and management enp2s0 without Internet default. nDPI was absent;
+physical WAN default via 192.168.70.1 on the USB WAN interface (`enx-wan`),
+LAN on the USB LAN interface (`enx-lan`), and management `enp2s0` without
+Internet default. nDPI was absent;
 Ubuntu's available package was 4.2-2.1build2. Table names `ip nat` and
 `inet dcnmc` were observed. This does not validate the new backend.
 

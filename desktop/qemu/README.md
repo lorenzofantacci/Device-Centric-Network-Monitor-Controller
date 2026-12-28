@@ -101,7 +101,8 @@ bundle.
 
 1. Qualify both spare adapters and the full dual-stack policy path. Verify
    hardware recovery and cold boot before requesting a cutover window. Confirm
-   the same physical WAN MAC may continue to use its existing ASK4 registration.
+   the same physical WAN MAC may continue to use any existing upstream provider
+   registration.
 2. While the VMware gateway still serves traffic, inventory the installed
    wheel and nDPI version, interface roles, leased addresses, gateway IP, COVR
    management and SSID, and the service and recorder settings. Produce a
@@ -113,13 +114,13 @@ bundle.
    history and classification. Leave the physical gateway operating.
 3. After explicit downtime approval, take a final backup with writes quiesced.
    Shut down the old guest and release both adapters. Attach the same hardware
-   to the replacement. Map WAN and LAN by serial and MAC. Preserve ASK4's WAN
+   to the replacement. Map WAN and LAN by serial and MAC. Preserve the WAN
    hardware identity and the COVR configuration. Keep one DHCP server and one
    active gateway on the physical LAN. Verify routing, DHCP, DNS, NAT, COVR
    clients, history and policy counters before acceptance.
 4. On a failed check, shut down the replacement and release both adapters.
    Reattach them in their recorded roles to the unchanged VMware appliance.
-   Boot it and verify ASK4 IPv4/HTTPS, DHCP, DNS, per-device capture, dashboard
+   Boot it and verify upstream IPv4/HTTPS, DHCP, DNS, per-device capture, dashboard
    state and diagnostics. Keep any data collected by the replacement as a
    separate backup for later review.
 

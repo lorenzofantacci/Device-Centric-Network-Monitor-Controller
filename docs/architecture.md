@@ -211,8 +211,9 @@ attribution invalid.
 Capture and expiry run in background threads. Tracker operations use one
 re-entrant lock to provide coherent snapshots. The Werkzeug server is threaded
 and bound to an IPv4 loopback address enforced by configuration validation.
-Policy forms use a process-random CSRF token. There is intentionally no remote
-authentication layer; remote access uses an SSH tunnel.
+Policy forms use a process-random CSRF token. Optional local operator login can
+be enabled via `[web].password_hash_file` (see [observability](observability.md));
+remote access always remains SSH-tunnel-only over IPv4 loopback.
 
 ## Restriction model
 
