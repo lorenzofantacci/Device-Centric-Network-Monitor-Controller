@@ -23,8 +23,9 @@ sysctl net.ipv4.ip_forward
 ```
 
 Record the real WAN/LAN interface names and inspect any existing firewall. The
-physical examples assume WAN `enxc8a362bdedc6`, LAN `enx6c1ff7eb5071`, and
-`10.0.10.0/24`. `enp2s0` is VMware management only and must not install the
+physical examples use the placeholder names WAN `enx-wan`, LAN `enx-lan`, and
+`10.0.10.0/24`; replace both placeholders everywhere with the real names from
+`ip -br link`. `enp2s0` is VMware management only and must not install the
 normal Internet default route or DNS. Replace names consistently if the Linux
 machine differs; DCNMC itself does not depend on VMware.
 

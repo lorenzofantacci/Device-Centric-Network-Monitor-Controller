@@ -19,9 +19,9 @@ privileged Linux/physical evidence, not claims made by local fixtures.
 ```bash
 sudo systemctl status dnsmasq.service dcnmc.service
 sudo cat /var/lib/misc/dnsmasq.leases
-ip neigh show dev enx6c1ff7eb5071
+ip neigh show dev enx-lan
 curl --fail http://127.0.0.1:8080/healthz | python3 -m json.tool
-sudo tcpdump -ni enx6c1ff7eb5071 -e "host $TEST_DEVICE_IP"
+sudo tcpdump -ni enx-lan -e "host $TEST_DEVICE_IP"
 ```
 
 1. Connect one Wi-Fi device through the bridged AP and confirm its active
